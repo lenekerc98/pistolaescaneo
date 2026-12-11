@@ -460,6 +460,17 @@
           <select id="ipSelect" style="background:#0b111e;color:#cbd5e1;border:1px solid var(--border);border-radius:7px;padding:4px 8px;font-size:0.78rem;"></select>
         </div>
 
+        <div class="pin-row" style="gap:8px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:130px;">
+            <div style="font-size:0.72rem;color:var(--muted);margin-bottom:3px;">ESTACIÓN / SALA (MULTI-EQUIPO)</div>
+            <input id="roomInput" type="text" maxlength="24" placeholder="ej. caja1" style="width:100%;padding:6px 9px;border-radius:7px;background:#0b111e;border:1px solid var(--border);color:#f8fafc;font-family:Consolas,monospace;font-weight:700;" />
+          </div>
+          <div style="display:flex;gap:6px;align-self:flex-end;">
+            <button id="btnApplyRoom" class="btn btn-sm btn-primary" title="Cambiar a esta sala">Entrar</button>
+            <button id="btnNewRoom" class="btn btn-sm" title="Crear sala aleatoria para otro equipo">🎲 Nueva</button>
+          </div>
+        </div>
+
         <div id="cloudAgentBanner" class="alert-box alert-info" style="display:none;"></div>
 
         <div id="firewallBanner" class="alert-box alert-warn" style="display:none;">
@@ -599,7 +610,9 @@
   </div>
 
   <script>
-    let adminPin = new URLSearchParams(location.search).get('pin') || localStorage.getItem('pc_admin_pin') || '';
+    const urlParams = new URLSearchParams(location.search);
+    let adminPin = urlParams.get('pin') || localStorage.getItem('pc_admin_pin') || '';
+    let currentRoom = (urlParams.get('room') || localStorage.getItem('pc_room') || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
     let isCloudMode = false;
     let wsInstance = null;
     let historyItems = [];
@@ -611,6 +624,9 @@
       agentStatusText: document.getElementById('agentStatusText'),
       cloudAgentBanner: document.getElementById('cloudAgentBanner'),
       ipSelect: document.getElementById('ipSelect'),
+      roomInput: document.getElementById('roomInput'),
+      btnApplyRoom: document.getElementById('btnApplyRoom'),
+      btnNewRoom: document.getElementById('btnNewRoom'),
       qrContainer: document.getElementById('qrContainer'),
       pinDisplay: document.getElementById('pinDisplay'),
       urlDisplay: document.getElementById('urlDisplay'),
@@ -655,16 +671,19 @@
       const list = agents || [];
       if (list.length > 0) {
         els.agentStatusPill.className = 'pill online';
-        els.agentStatusText.textContent = `💻 PC Conectada: ${list[0].host}`;
+        els.agentStatusText.textContent = list.length === 1
+          ? `💻 PC (${currentRoom}): ${list[0].host}`
+          : `💻 ${list.length} PCs en sala '${currentRoom}'`;
         els.cloudAgentBanner.className = 'alert-box alert-ok';
         els.cloudAgentBanner.style.display = 'block';
-        els.cloudAgentBanner.innerHTML = `✓ <strong>Tu PC Windows (${escapeHtml(list[0].host)}) está conectada a Render.</strong> Cada escaneo del teléfono se escribirá al instante en tu teclado.`;
+        const hostsHtml = list.map(a => `<strong>${escapeHtml(a.host)}</strong>`).join(', ');
+        els.cloudAgentBanner.innerHTML = `✓ <strong>Sala '${escapeHtml(currentRoom)}' activa con ${hostsHtml}.</strong> Los escaneos aquí solo van a estas PCs.`;
       } else {
         els.agentStatusPill.className = 'pill warn';
-        els.agentStatusText.textContent = '💻 PC Windows no conectada';
+        els.agentStatusText.textContent = `💻 Sin PC en sala '${currentRoom}'`;
         els.cloudAgentBanner.className = 'alert-box alert-info';
         els.cloudAgentBanner.style.display = 'block';
-        els.cloudAgentBanner.innerHTML = `☁️ <strong>Servidor Render listo.</strong> Abre <code>Conectar_PC_a_Render.bat</code> en tu Windows para recibir los códigos como teclado USB.`;
+        els.cloudAgentBanner.innerHTML = `☁️ <strong>Sala '${escapeHtml(currentRoom)}' lista.</strong> En tu PC ejecuta <code>Conectar_PC_a_Render.bat --room ${escapeHtml(currentRoom)}</code> para recibir escaneos solo en esta estación.`;
       }
     }
 
@@ -760,8 +779,10 @@
     }
 
     async function loadStatus(ipOverride = '') {
-      const qs = ipOverride ? `?ip=${encodeURIComponent(ipOverride)}` : '';
-      const res = await fetch(`/api/status${qs}`, { headers: authHeaders() });
+      const params = new URLSearchParams();
+      params.set('room', currentRoom);
+      if (ipOverride) params.set('ip', ipOverride);
+      const res = await fetch(`/api/status?${params.toString()}`, { headers: authHeaders() });
       const data = await res.json();
 
       isCloudMode = !!data.cloud_mode;
@@ -775,15 +796,18 @@
       if (adminPin) {
         localStorage.setItem('pc_admin_pin', adminPin);
       }
+      currentRoom = data.room || currentRoom;
+      localStorage.setItem('pc_room', currentRoom);
+      els.roomInput.value = currentRoom;
 
       if (isCloudMode) {
         els.appTitle.textContent = 'Pistola Scanner Cloud (Render)';
-        els.appSubtitle.textContent = 'HTTPS oficial sin alertas · Funciona por Wi-Fi o datos móviles 4G/5G';
+        els.appSubtitle.textContent = 'Multi-equipo por Salas · Funciona por Wi-Fi o datos móviles 4G/5G';
         els.ipSelect.style.display = 'none';
-        if (data.pin_from_env) els.btnRegenPin.style.display = 'none';
+        if (data.pin_from_env || data.pin_disabled) els.btnRegenPin.style.display = 'none';
         els.stepsList.innerHTML = `
-          <li>Escanea el código QR con cualquier teléfono (Wi-Fi o datos 4G/5G, <strong>sin alertas de certificado</strong>).</li>
-          <li>Abre <strong><code>Conectar_PC_a_Render.bat</code></strong> en tu PC Windows para recibir cada escaneo directo en tu teclado.</li>
+          <li>Elige una <strong>Estación / Sala</strong> única para tu PC (ej. <code>caja1</code>, <code>bodega</code>) y escanea el QR con tu teléfono.</li>
+          <li>Abre <strong><code>Conectar_PC_a_Render.bat</code></strong> en tu Windows con esa misma sala para escribir en tu teclado sin cruzarte con otros equipos.</li>
           <li><strong>Tip App (PWA):</strong> Toca <strong>"Instalar aplicación / Agregar a pantalla de inicio"</strong> en tu teléfono.</li>
         `;
       } else {
@@ -801,7 +825,9 @@
       els.qrContainer.innerHTML = data.qr_svg;
       els.pinDisplay.textContent = data.pin;
       els.urlDisplay.textContent = data.scanner_url;
-      els.linkExportCsv.href = adminPin ? `/api/history.csv?pin=${encodeURIComponent(adminPin)}` : '/api/history.csv';
+      const csvParams = new URLSearchParams({ room: currentRoom });
+      if (adminPin) csvParams.set('pin', adminPin);
+      els.linkExportCsv.href = `/api/history.csv?${csvParams.toString()}`;
 
       applySettingsUI(data.settings);
       renderPhones(data.phones);
@@ -809,9 +835,25 @@
       renderFirewall(data.firewall);
       historyItems = data.history || [];
       renderHistory(false);
-      connectWS();
+      reconnectWS();
       return true;
     }
+
+    function switchRoom(newRoom) {
+      const clean = (newRoom || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+      currentRoom = clean;
+      localStorage.setItem('pc_room', currentRoom);
+      loadStatus();
+    }
+
+    els.btnApplyRoom.addEventListener('click', () => switchRoom(els.roomInput.value));
+    els.roomInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') switchRoom(els.roomInput.value);
+    });
+    els.btnNewRoom.addEventListener('click', () => {
+      const rnd = Math.floor(1000 + Math.random() * 9000);
+      switchRoom(`equipo-${rnd}`);
+    });
 
     els.btnUnlockAdmin.addEventListener('click', async () => {
       adminPin = els.adminPinInput.value.trim();
@@ -825,6 +867,7 @@
 
     async function saveSettings() {
       const payload = {
+        room: currentRoom,
         enabled: els.chkEnabled.checked,
         suffix: els.selSuffix.value,
         method: els.selMethod.value,
@@ -866,7 +909,7 @@
     });
 
     els.btnRegenPin.addEventListener('click', async () => {
-      const res = await fetch('/api/pin/regenerate', { method: 'POST', headers: authHeaders() });
+      const res = await fetch(`/api/pin/regenerate?room=${encodeURIComponent(currentRoom)}`, { method: 'POST', headers: authHeaders() });
       const data = await res.json();
       if (data.ok) {
         els.pinDisplay.textContent = data.pin;
@@ -880,7 +923,7 @@
       await fetch('/api/test-type', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ delay: 3.0, code: '7501055300075' }),
+        body: JSON.stringify({ room: currentRoom, delay: 3.0, code: '7501055300075' }),
       });
       let left = 3;
       els.btnTestType.textContent = `Haz clic donde escribir... (${left}s)`;
@@ -900,8 +943,22 @@
     });
 
     els.btnClearHistory.addEventListener('click', async () => {
-      await fetch('/api/history/clear', { method: 'POST', headers: authHeaders() });
+      await fetch(`/api/history/clear?room=${encodeURIComponent(currentRoom)}`, { method: 'POST', headers: authHeaders() });
     });
+
+    let wsRoomConnected = '';
+    function reconnectWS() {
+      if (wsInstance && wsRoomConnected === currentRoom && (wsInstance.readyState === WebSocket.OPEN || wsInstance.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      if (wsInstance) {
+        const old = wsInstance;
+        wsInstance = null;
+        old.onclose = null;
+        try { old.close(); } catch (_) {}
+      }
+      connectWS();
+    }
 
     function connectWS() {
       if (wsInstance && (wsInstance.readyState === WebSocket.OPEN || wsInstance.readyState === WebSocket.CONNECTING)) {
@@ -909,7 +966,8 @@
       }
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const pinParam = adminPin ? `&pin=${encodeURIComponent(adminPin)}` : '';
-      wsInstance = new WebSocket(`${proto}//${location.host}/ws?role=pc${pinParam}`);
+      wsRoomConnected = currentRoom;
+      wsInstance = new WebSocket(`${proto}//${location.host}/ws?role=pc&room=${encodeURIComponent(currentRoom)}${pinParam}`);
       wsInstance.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);

@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import re
 import socket
 import sys
 from urllib.parse import quote, urlparse
@@ -41,20 +42,26 @@ def normalize_render_url(raw: str) -> str:
     return f"{scheme}://{parsed.netloc}"
 
 
-def to_ws_url(http_base: str, pin: str, host_name: str) -> str:
+def normalize_room(raw: str | None) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (raw or "").strip())
+    return (cleaned[:24].lower()) or "principal"
+
+
+def to_ws_url(http_base: str, pin: str, host_name: str, room: str) -> str:
     parsed = urlparse(http_base)
     ws_scheme = "wss" if parsed.scheme == "https" else "ws"
     return (
         f"{ws_scheme}://{parsed.netloc}/ws"
-        f"?role=pc_agent&pin={quote(pin)}&host={quote(host_name)}"
+        f"?role=pc_agent&pin={quote(pin)}&room={quote(room)}&host={quote(host_name)}"
     )
 
 
 def load_or_prompt_config(
     cli_url: str | None,
     cli_pin: str | None,
+    cli_room: str | None,
     reconfig: bool,
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     saved: dict[str, Any] = {}
     if CLOUD_CONFIG_PATH.exists():
         try:
@@ -64,6 +71,7 @@ def load_or_prompt_config(
 
     url = normalize_render_url(cli_url or ("" if reconfig else saved.get("render_url", "")))
     pin = (cli_pin or ("" if reconfig else saved.get("pin", ""))).strip()
+    room_raw = cli_room if cli_room is not None else ("" if reconfig else saved.get("room", ""))
 
     changed = False
     if not url:
@@ -77,25 +85,41 @@ def load_or_prompt_config(
 
     if not pin:
         while not pin:
-            pin = input("  2) Ingresa tu SCANNER_PIN configurado en Render: ").strip()
+            pin = input("  2) Ingresa tu SCANNER_PIN configurado en Render (o 'public' si no tiene): ").strip()
         changed = True
 
-    if changed or cli_url or cli_pin:
+    if not room_raw:
+        default_room = normalize_room(socket.gethostname() or "principal")
+        raw_r = input(
+            f"  3) Nombre de Estación/Sala para esta PC [Enter = '{default_room}', o ej: caja1, bodega]: "
+        ).strip()
+        room = normalize_room(raw_r or default_room)
+        changed = True
+    else:
+        room = normalize_room(room_raw)
+
+    if changed or cli_url or cli_pin or cli_room:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         CLOUD_CONFIG_PATH.write_text(
-            json.dumps({"render_url": url, "pin": pin}, indent=2),
+            json.dumps({"render_url": url, "pin": pin, "room": room}, indent=2),
             encoding="utf-8",
         )
 
-    return url, pin
+    return url, pin, room
 
 
-async def run_agent(render_url: str, pin: str, open_panel: bool, max_seconds: float | None = None) -> None:
+async def run_agent(
+    render_url: str,
+    pin: str,
+    room: str,
+    open_panel: bool,
+    max_seconds: float | None = None,
+) -> None:
     if not IS_WINDOWS:
         print("[AVISO] Este receptor está diseñado para escribir teclas en Windows.")
 
     host_name = socket.gethostname() or "PC-Windows"
-    ws_url = to_ws_url(render_url, pin, host_name)
+    ws_url = to_ws_url(render_url, pin, host_name, room)
     type_lock = asyncio.Lock()
     opened_once = False
     start_ts = asyncio.get_running_loop().time()
@@ -104,8 +128,9 @@ async def run_agent(render_url: str, pin: str, open_panel: bool, max_seconds: fl
     print("  RECEPTOR WINDOWS — PISTOLA SCANNER CLOUD (RENDER)")
     print("=" * 66)
     print(f"  Servidor Nube : {render_url}")
+    print(f"  Estación/Sala : {room}")
     print(f"  Equipo Local  : {host_name}")
-    print("  Para cambiar de URL o PIN ejecuta: Conectar_PC_a_Render.bat --reconfig")
+    print("  Para cambiar URL, PIN o Sala: Conectar_PC_a_Render.bat --reconfig")
     print("=" * 66)
 
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=45, sock_read=65)
@@ -124,10 +149,10 @@ async def run_agent(render_url: str, pin: str, open_panel: bool, max_seconds: fl
                     pass
 
                 async with session.ws_connect(ws_url, heartbeat=25.0) as ws:
-                    print("🟢 CONECTADO A RENDER — Listo para escribir códigos en tu teclado!", flush=True)
+                    print(f"🟢 CONECTADO A RENDER (Sala '{room}') — Listo para escribir códigos!", flush=True)
                     if open_panel and not opened_once:
                         opened_once = True
-                        webbrowser.open(f"{render_url}/?pin={quote(pin)}")
+                        webbrowser.open(f"{render_url}/?pin={quote(pin)}&room={quote(room)}")
 
                     async def _keepalive() -> None:
                         while not ws.closed:
@@ -202,16 +227,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Receptor Windows para Pistola Scanner en Render")
     parser.add_argument("--url", type=str, default=None, help="URL de Render (ej. https://tu-app.onrender.com)")
     parser.add_argument("--pin", type=str, default=None, help="SCANNER_PIN configurado en Render")
-    parser.add_argument("--reconfig", action="store_true", help="Volver a ingresar URL y PIN")
+    parser.add_argument("--room", type=str, default=None, help="Estación/Sala para aislar esta PC (ej. caja1)")
+    parser.add_argument("--reconfig", action="store_true", help="Volver a ingresar URL, PIN y Sala")
     parser.add_argument("--no-browser", action="store_true", help="No abrir panel web al conectar")
     args = parser.parse_args()
 
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-    render_url, pin = load_or_prompt_config(args.url, args.pin, args.reconfig)
+    render_url, pin, room = load_or_prompt_config(args.url, args.pin, args.room, args.reconfig)
     try:
-        asyncio.run(run_agent(render_url, pin, open_panel=not args.no_browser))
+        asyncio.run(run_agent(render_url, pin, room, open_panel=not args.no_browser))
     except KeyboardInterrupt:
         print("\nReceptor desconectado.")
 

@@ -677,13 +677,15 @@
     </div>
   </div>
 
-  <!-- Modal PIN -->
+  <!-- Modal PIN y Sala -->
   <div id="pinModal" class="modal-backdrop">
     <div class="modal">
-      <h3>🔒 Vincular con tu PC</h3>
-      <p>Ingresa el PIN de 6 dígitos que aparece debajo del código QR en la pantalla de tu PC:</p>
-      <input id="pinInput" type="text" maxlength="32" placeholder="Ej. 123456" style="text-align:center;letter-spacing:0.15em;font-weight:700;" />
+      <h3>🔒 Vincular con PC / Estación</h3>
+      <p>Ingresa el PIN y el nombre de la Estación/Sala (ej. <code>principal</code> o <code>caja1</code>):</p>
+      <input id="pinInput" type="text" maxlength="32" placeholder="PIN (ej. 123456)" style="text-align:center;letter-spacing:0.12em;font-weight:700;" />
+      <input id="roomModalInput" type="text" maxlength="24" placeholder="Sala (ej. principal)" style="text-align:center;font-weight:700;font-size:0.95rem;" />
       <div class="modal-actions">
+        <button id="btnCancelPin" class="btn-modal" style="display:none;">Cancelar</button>
         <button id="btnSavePin" class="btn-modal primary" style="width:100%;">Conectar Pistola</button>
       </div>
     </div>
@@ -727,10 +729,19 @@
 
     const urlParams = new URLSearchParams(location.search);
     let pin = urlParams.get('pin') || localStorage.getItem('scanner_pin') || '';
+    let room = (urlParams.get('room') || localStorage.getItem('scanner_room') || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+    let pinDisabled = false;
     if (urlParams.get('pin')) localStorage.setItem('scanner_pin', pin);
-    if (pin) {
-      document.getElementById('manifestLink').href = `/manifest.json?pin=${encodeURIComponent(pin)}`;
+    if (urlParams.get('room')) localStorage.setItem('scanner_room', room);
+
+    function refreshManifestHref() {
+      const p = new URLSearchParams();
+      if (pin) p.set('pin', pin);
+      if (room && room !== 'principal') p.set('room', room);
+      const q = p.toString();
+      document.getElementById('manifestLink').href = q ? `/manifest.json?${q}` : '/manifest.json';
     }
+    refreshManifestHref();
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -803,6 +814,8 @@
       triggerLabel: document.getElementById('triggerLabel'),
       pinModal: document.getElementById('pinModal'),
       pinInput: document.getElementById('pinInput'),
+      roomModalInput: document.getElementById('roomModalInput'),
+      btnCancelPin: document.getElementById('btnCancelPin'),
       btnSavePin: document.getElementById('btnSavePin'),
       manualModal: document.getElementById('manualModal'),
       manualInput: document.getElementById('manualInput'),
@@ -1114,9 +1127,21 @@
       els.connText.textContent = text;
     }
 
-    function connectWS() {
-      if (!pin) {
+    async function connectWS() {
+      if (!pin && !pinDisabled) {
+        try {
+          const stRes = await fetch(`/api/status?room=${encodeURIComponent(room)}`);
+          const st = await stRes.json();
+          if (st.pin_disabled) {
+            pinDisabled = true;
+            pin = 'public';
+          }
+        } catch (_) {}
+      }
+      if (!pin && !pinDisabled) {
         setConnUI('err', 'Falta PIN');
+        els.roomModalInput.value = room;
+        els.btnCancelPin.style.display = 'none';
         els.pinModal.classList.add('open');
         return;
       }
@@ -1125,9 +1150,9 @@
       }
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       setConnUI('', 'Conectando...');
-      ws = new WebSocket(`${proto}//${location.host}/ws?role=phone&pin=${encodeURIComponent(pin)}`);
+      ws = new WebSocket(`${proto}//${location.host}/ws?role=phone&pin=${encodeURIComponent(pin)}&room=${encodeURIComponent(room)}`);
 
-      ws.onopen = () => setConnUI('ok', 'PC Conectada');
+      ws.onopen = () => setConnUI('ok', room === 'principal' ? 'PC Conectada' : `Sala: ${room}`);
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
@@ -1135,29 +1160,53 @@
             setConnUI('err', 'PIN incorrecto');
             localStorage.removeItem('scanner_pin');
             pin = '';
+            els.roomModalInput.value = room;
+            els.btnCancelPin.style.display = 'none';
             els.pinModal.classList.add('open');
           } else if (msg.type === 'scan_ack' && msg.ok && msg.entry) {
-            const typedTxt = msg.entry.typed ? '✓ Escrito en PC' : '⏸ Recibido (Teclado pausado)';
+            const typedTxt = msg.entry.typed ? '✓ Escrito en PC' : `⚠️ ${msg.entry.error || 'Sin PC en esta sala'}`;
             els.lastMeta.textContent = `${msg.entry.format} · ${typedTxt} (${msg.entry.time_short})`;
             els.lastMeta.style.color = msg.entry.typed ? '#34d399' : '#fbbf24';
           }
         } catch (_) {}
       };
       ws.onclose = () => {
-        if (pin) {
+        if (pin || pinDisabled) {
           setConnUI('err', 'Reconectando...');
           setTimeout(connectWS, 1500);
         }
       };
     }
 
+    els.connPill.addEventListener('click', () => {
+      els.pinInput.value = pinDisabled ? '' : pin;
+      els.roomModalInput.value = room;
+      els.btnCancelPin.style.display = 'inline-block';
+      els.pinModal.classList.add('open');
+    });
+
+    els.btnCancelPin.addEventListener('click', () => {
+      els.pinModal.classList.remove('open');
+    });
+
     els.btnSavePin.addEventListener('click', () => {
       const val = els.pinInput.value.trim();
-      if (val.length >= 4) {
-        pin = val;
-        localStorage.setItem('scanner_pin', pin);
-        document.getElementById('manifestLink').href = `/manifest.json?pin=${encodeURIComponent(pin)}`;
+      const newRoom = (els.roomModalInput.value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+      if (val.length >= 4 || pinDisabled) {
+        if (val.length >= 4) {
+          pin = val;
+          localStorage.setItem('scanner_pin', pin);
+        }
+        room = newRoom;
+        localStorage.setItem('scanner_room', room);
+        refreshManifestHref();
         els.pinModal.classList.remove('open');
+        if (ws) {
+          const old = ws;
+          ws = null;
+          old.onclose = null;
+          try { old.close(); } catch (_) {}
+        }
         connectWS();
       }
     });
@@ -1201,6 +1250,7 @@
         format,
         qty: sendQty,
         pin,
+        room,
       };
 
       if (ws && ws.readyState === WebSocket.OPEN) {

@@ -19,6 +19,7 @@ import datetime
 import io
 import json
 import os
+import re
 import secrets
 import ssl
 import struct
@@ -129,9 +130,16 @@ def _extract_pin(request: web.Request) -> str:
     )
 
 
+def _normalize_room(raw: str | None) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (raw or "").strip())
+    return (cleaned[:24].lower()) or "principal"
+
+
 def _is_authorized_admin(request: web.Request) -> bool:
     state: ScannerAppState = request.app["state"]
     if not state.cloud_mode and _is_localhost(request):
+        return True
+    if state.pin_disabled:
         return True
     pin = _extract_pin(request)
     return bool(pin) and secrets.compare_digest(pin, state.pin)
@@ -254,6 +262,23 @@ def authorize_firewall_ports(http_port: int, https_port: int) -> bool:
     return check_firewall_status()["rule_exists"]
 
 
+class RoomState:
+    def __init__(self, room_id: str, default_settings: dict[str, Any]) -> None:
+        self.room_id = room_id
+        self.settings = dict(default_settings)
+        self.history: list[dict[str, Any]] = []
+        self.pc_sockets: set[web.WebSocketResponse] = set()
+        self.phone_sockets: dict[web.WebSocketResponse, dict[str, Any]] = {}
+        self.agent_sockets: dict[web.WebSocketResponse, dict[str, Any]] = {}
+        self.scan_counter = 0
+
+    def phones_list(self) -> list[dict[str, Any]]:
+        return list(self.phone_sockets.values())
+
+    def agents_list(self) -> list[dict[str, Any]]:
+        return list(self.agent_sockets.values())
+
+
 class ScannerAppState:
     def __init__(
         self,
@@ -270,19 +295,25 @@ class ScannerAppState:
         self.selected_ip = self.local_ips[0]
         self.ca_crt_path = ca_crt
         self.pin, self.pin_from_env = _load_or_create_pin()
-        self.settings = _load_settings()
-        self.history: list[dict[str, Any]] = []
-        self.pc_sockets: set[web.WebSocketResponse] = set()
-        self.phone_sockets: dict[web.WebSocketResponse, dict[str, Any]] = {}
-        self.agent_sockets: dict[web.WebSocketResponse, dict[str, Any]] = {}
-        self.pending_agent_acks: dict[int, asyncio.Future[bool]] = {}
+        self.pin_disabled = self.pin.lower() in ("off", "public", "none")
+        self.base_settings = _load_settings()
+        self.rooms: dict[str, RoomState] = {}
+        self.pending_agent_acks: dict[int, tuple[asyncio.Future[bool], int]] = {}
+        self.global_scan_seq = 0
         self.type_lock = asyncio.Lock()
-        self.scan_counter = 0
         self.firewall = check_firewall_status() if not cloud_mode else {
             "rule_exists": True,
             "rule_name": "Nube HTTPS",
             "network_category": "Cloud",
         }
+
+    def get_room(self, room_id: str | None = None) -> RoomState:
+        rid = _normalize_room(room_id)
+        room = self.rooms.get(rid)
+        if room is None:
+            room = RoomState(rid, self.base_settings)
+            self.rooms[rid] = room
+        return room
 
     def public_base_url(self, request: web.Request | None = None) -> str:
         env_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
@@ -301,65 +332,69 @@ class ScannerAppState:
         ip: str | None = None,
         include_pin: bool = True,
         request: web.Request | None = None,
+        room_id: str = "principal",
     ) -> str:
+        rid = _normalize_room(room_id)
         if self.cloud_mode:
             base = f"{self.public_base_url(request)}/scanner"
         else:
             host = ip or self.selected_ip
             base = f"https://{host}:{self.https_port}/scanner"
-        if include_pin:
-            return f"{base}?pin={self.pin}"
-        return base
+        params: list[str] = []
+        if include_pin and not self.pin_disabled:
+            params.append(f"pin={self.pin}")
+        if rid != "principal":
+            params.append(f"room={rid}")
+        return f"{base}?{'&'.join(params)}" if params else base
 
-    def qr_svg(self, ip: str | None = None, request: web.Request | None = None) -> str:
-        url = self.scanner_url(ip=ip, include_pin=True, request=request)
+    def qr_svg(
+        self,
+        ip: str | None = None,
+        request: web.Request | None = None,
+        room_id: str = "principal",
+    ) -> str:
+        url = self.scanner_url(ip=ip, include_pin=True, request=request, room_id=room_id)
         qr = segno.make(url, error="m")
         buf = io.BytesIO()
         qr.save(buf, kind="svg", scale=6, border=2, dark="#0f172a", light="#ffffff", xmldecl=False)
         return buf.getvalue().decode("utf-8")
 
-    def phones_list(self) -> list[dict[str, Any]]:
-        return list(self.phone_sockets.values())
-
-    def agents_list(self) -> list[dict[str, Any]]:
-        return list(self.agent_sockets.values())
-
-    async def broadcast_pcs(self, payload: dict[str, Any]) -> None:
+    async def broadcast_pcs(self, room: RoomState, payload: dict[str, Any]) -> None:
         dead: list[web.WebSocketResponse] = []
         msg = json.dumps(payload, ensure_ascii=False)
-        for ws in list(self.pc_sockets):
+        for ws in list(room.pc_sockets):
             try:
                 await ws.send_str(msg)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.pc_sockets.discard(ws)
+            room.pc_sockets.discard(ws)
 
-    async def broadcast_phones(self, payload: dict[str, Any]) -> None:
+    async def broadcast_phones(self, room: RoomState, payload: dict[str, Any]) -> None:
         dead: list[web.WebSocketResponse] = []
         msg = json.dumps(payload, ensure_ascii=False)
-        for ws in list(self.phone_sockets.keys()):
+        for ws in list(room.phone_sockets.keys()):
             try:
                 await ws.send_str(msg)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.phone_sockets.pop(ws, None)
+            room.phone_sockets.pop(ws, None)
 
-    async def broadcast_agents(self, payload: dict[str, Any]) -> int:
+    async def broadcast_agents(self, room: RoomState, payload: dict[str, Any]) -> int:
         dead: list[web.WebSocketResponse] = []
         msg = json.dumps(payload, ensure_ascii=False)
         sent_count = 0
-        for ws in list(self.agent_sockets.keys()):
+        for ws in list(room.agent_sockets.keys()):
             try:
                 await ws.send_str(msg)
                 sent_count += 1
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.agent_sockets.pop(ws, None)
+            room.agent_sockets.pop(ws, None)
         if dead:
-            await self.broadcast_pcs({"type": "agents", "agents": self.agents_list()})
+            await self.broadcast_pcs(room, {"type": "agents", "agents": room.agents_list()})
         return sent_count
 
     async def process_scan(
@@ -368,7 +403,9 @@ class ScannerAppState:
         fmt: str = "unknown",
         device_name: str = "Teléfono",
         qty: int = 1,
+        room_id: str = "principal",
     ) -> dict[str, Any]:
+        room = self.get_room(room_id)
         code_clean = (code or "").strip("\r\n")
         if not code_clean:
             return {"ok": False, "error": "Código vacío"}
@@ -376,11 +413,12 @@ class ScannerAppState:
         qty = max(1, min(int(qty or 1), 99))
         typed = False
         error_msg = None
-        self.scan_counter += 1
-        scan_id = self.scan_counter
+        room.scan_counter += 1
+        self.global_scan_seq += 1
+        scan_id = self.global_scan_seq
 
-        if self.settings.get("enabled", True):
-            if not self.cloud_mode and IS_WINDOWS:
+        if room.settings.get("enabled", True):
+            if not self.cloud_mode and IS_WINDOWS and not room.agent_sockets:
                 # Modo Local Windows: escribe directo en el teclado
                 async with self.type_lock:
                     try:
@@ -388,11 +426,11 @@ class ScannerAppState:
                             await asyncio.to_thread(
                                 type_barcode,
                                 code_clean,
-                                suffix=self.settings.get("suffix", "enter"),
-                                prefix=self.settings.get("prefix", ""),
-                                method=self.settings.get("method", "unicode"),
+                                suffix=room.settings.get("suffix", "enter"),
+                                prefix=room.settings.get("prefix", ""),
+                                method=room.settings.get("method", "unicode"),
                                 copy_also=(
-                                    i == qty - 1 and bool(self.settings.get("copy_also", False))
+                                    i == qty - 1 and bool(room.settings.get("copy_also", False))
                                 ),
                             )
                             if qty > 1 and i < qty - 1:
@@ -401,53 +439,55 @@ class ScannerAppState:
                     except Exception as exc:
                         error_msg = str(exc)
             else:
-                # Modo Nube (Render): retransmitir al receptor Windows conectado por WebSocket
-                if self.agent_sockets:
+                # Modo Nube (Render) o con receptor conectado en la sala: retransmitir a los receptores de esa sala
+                if room.agent_sockets:
                     loop = asyncio.get_running_loop()
                     fut: asyncio.Future[bool] = loop.create_future()
-                    self.pending_agent_acks[scan_id] = fut
-                    try:
-                        sent = await self.broadcast_agents(
-                            {
-                                "type": "type_scan",
-                                "scan_id": scan_id,
-                                "code": code_clean,
-                                "format": fmt,
-                                "qty": qty,
-                                "settings": self.settings,
-                            }
-                        )
-                        if sent > 0:
-                            typed = await asyncio.wait_for(fut, timeout=3.0)
-                        else:
-                            error_msg = "Receptor PC desconectado"
-                    except asyncio.TimeoutError:
-                        error_msg = "Sin respuesta del receptor PC"
-                    finally:
-                        self.pending_agent_acks.pop(scan_id, None)
+                    sent = await self.broadcast_agents(
+                        room,
+                        {
+                            "type": "type_scan",
+                            "scan_id": scan_id,
+                            "code": code_clean,
+                            "format": fmt,
+                            "qty": qty,
+                            "settings": room.settings,
+                        },
+                    )
+                    if sent > 0:
+                        self.pending_agent_acks[scan_id] = (fut, sent)
+                        try:
+                            typed = await asyncio.wait_for(fut, timeout=3.5)
+                        except asyncio.TimeoutError:
+                            error_msg = "Sin respuesta del receptor PC"
+                        finally:
+                            self.pending_agent_acks.pop(scan_id, None)
+                    else:
+                        error_msg = "Receptor PC desconectado"
                 else:
-                    error_msg = "Receptor PC Windows no conectado"
+                    error_msg = f"Sin PC conectada en sala '{room.room_id}'"
         else:
-            if not self.cloud_mode and IS_WINDOWS and self.settings.get("copy_also", False):
+            if not self.cloud_mode and IS_WINDOWS and room.settings.get("copy_also", False):
                 await asyncio.to_thread(copy_to_clipboard, code_clean)
 
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = {
-            "id": scan_id,
+            "id": room.scan_counter,
             "timestamp": now_str,
             "time_short": now_str.split(" ")[1],
             "code": code_clean,
             "format": (fmt or "barcode").upper(),
             "qty": qty,
             "device": device_name,
+            "room": room.room_id,
             "typed": typed,
             "error": error_msg,
         }
-        self.history.insert(0, entry)
-        if len(self.history) > 1000:
-            self.history = self.history[:1000]
+        room.history.insert(0, entry)
+        if len(room.history) > 1000:
+            room.history = room.history[:1000]
 
-        await self.broadcast_pcs({"type": "new_scan", "entry": entry})
+        await self.broadcast_pcs(room, {"type": "new_scan", "entry": entry})
         return {"ok": True, "entry": entry}
 
 
@@ -496,11 +536,13 @@ async def handle_ca_cert(request: web.Request) -> web.StreamResponse:
 async def handle_manifest(request: web.Request) -> web.Response:
     state: ScannerAppState = request.app["state"]
     pin_q = request.query.get("pin", "")
-    start_url = (
-        f"/scanner?pin={pin_q}"
-        if (pin_q and secrets.compare_digest(pin_q, state.pin))
-        else "/scanner"
-    )
+    room_q = _normalize_room(request.query.get("room"))
+    params: list[str] = []
+    if not state.pin_disabled and pin_q and secrets.compare_digest(pin_q, state.pin):
+        params.append(f"pin={pin_q}")
+    if room_q != "principal":
+        params.append(f"room={room_q}")
+    start_url = f"/scanner?{'&'.join(params)}" if params else "/scanner"
     manifest = {
         "name": "Pistola Scanner",
         "short_name": "Pistola Scan",
@@ -537,6 +579,7 @@ async def handle_icon_512(request: web.Request) -> web.Response:
 
 async def handle_status(request: web.Request) -> web.Response:
     state: ScannerAppState = request.app["state"]
+    room = state.get_room(request.query.get("room"))
 
     if not state.cloud_mode:
         latest_ips = get_local_ips()
@@ -550,24 +593,38 @@ async def handle_status(request: web.Request) -> web.Response:
             state.selected_ip = ip_override
 
     if _is_authorized_admin(request):
+        active_rooms = sorted(
+            {
+                "principal",
+                room.room_id,
+                *(
+                    r_id
+                    for r_id, r in state.rooms.items()
+                    if r.pc_sockets or r.phone_sockets or r.agent_sockets or r.history
+                ),
+            }
+        )
         return web.json_response(
             {
                 "cloud_mode": state.cloud_mode,
                 "auth_required": False,
+                "pin_disabled": state.pin_disabled,
                 "pin_from_env": state.pin_from_env,
                 "public_base_url": state.public_base_url(request),
                 "local_ips": state.local_ips,
                 "selected_ip": state.selected_ip,
                 "http_port": state.http_port,
                 "https_port": state.https_port,
-                "pin": state.pin,
-                "scanner_url": state.scanner_url(include_pin=True, request=request),
-                "scanner_url_clean": state.scanner_url(include_pin=False, request=request),
-                "qr_svg": state.qr_svg(request=request),
-                "settings": state.settings,
-                "phones": state.phones_list(),
-                "agents": state.agents_list(),
-                "history": state.history[:100],
+                "pin": "PÚBLICO" if state.pin_disabled else state.pin,
+                "room": room.room_id,
+                "rooms": active_rooms,
+                "scanner_url": state.scanner_url(include_pin=True, request=request, room_id=room.room_id),
+                "scanner_url_clean": state.scanner_url(include_pin=False, request=request, room_id=room.room_id),
+                "qr_svg": state.qr_svg(request=request, room_id=room.room_id),
+                "settings": room.settings,
+                "phones": room.phones_list(),
+                "agents": room.agents_list(),
+                "history": room.history[:100],
                 "firewall": state.firewall,
             }
         )
@@ -576,7 +633,9 @@ async def handle_status(request: web.Request) -> web.Response:
         {
             "cloud_mode": state.cloud_mode,
             "auth_required": True,
-            "pc_enabled": state.settings.get("enabled", True),
+            "pin_disabled": state.pin_disabled,
+            "room": room.room_id,
+            "pc_enabled": room.settings.get("enabled", True),
         }
     )
 
@@ -586,23 +645,26 @@ async def handle_update_settings(request: web.Request) -> web.Response:
         raise web.HTTPForbidden(text="No autorizado")
     state: ScannerAppState = request.app["state"]
     body = await request.json()
+    room = state.get_room(body.get("room") or request.query.get("room"))
 
     if "enabled" in body:
-        state.settings["enabled"] = bool(body["enabled"])
+        room.settings["enabled"] = bool(body["enabled"])
     if "suffix" in body and body["suffix"] in ("enter", "tab", "space", "none"):
-        state.settings["suffix"] = body["suffix"]
+        room.settings["suffix"] = body["suffix"]
     if "prefix" in body:
-        state.settings["prefix"] = str(body["prefix"])[:32]
+        room.settings["prefix"] = str(body["prefix"])[:32]
     if "method" in body and body["method"] in ("unicode", "clipboard"):
-        state.settings["method"] = body["method"]
+        room.settings["method"] = body["method"]
     if "copy_also" in body:
-        state.settings["copy_also"] = bool(body["copy_also"])
+        room.settings["copy_also"] = bool(body["copy_also"])
 
-    _save_settings(state.settings)
-    await state.broadcast_pcs({"type": "settings", "settings": state.settings})
-    await state.broadcast_phones({"type": "settings", "settings": state.settings})
-    await state.broadcast_agents({"type": "settings", "settings": state.settings})
-    return web.json_response({"ok": True, "settings": state.settings})
+    if room.room_id == "principal":
+        state.base_settings = dict(room.settings)
+        _save_settings(room.settings)
+    await state.broadcast_pcs(room, {"type": "settings", "settings": room.settings})
+    await state.broadcast_phones(room, {"type": "settings", "settings": room.settings})
+    await state.broadcast_agents(room, {"type": "settings", "settings": room.settings})
+    return web.json_response({"ok": True, "settings": room.settings})
 
 
 async def handle_test_type(request: web.Request) -> web.Response:
@@ -610,12 +672,13 @@ async def handle_test_type(request: web.Request) -> web.Response:
         raise web.HTTPForbidden(text="No autorizado")
     state: ScannerAppState = request.app["state"]
     body = await request.json() if request.can_read_body else {}
+    room_id = _normalize_room(body.get("room") or request.query.get("room"))
     delay = float(body.get("delay", 2.5))
     sample = str(body.get("code", "7501055300075"))
 
     async def _delayed_type() -> None:
         await asyncio.sleep(max(0.0, min(delay, 10.0)))
-        await state.process_scan(code=sample, fmt="TEST-EAN13", device_name="Prueba Panel")
+        await state.process_scan(code=sample, fmt="TEST-EAN13", device_name="Prueba Panel", room_id=room_id)
 
     asyncio.create_task(_delayed_type())
     return web.json_response({"ok": True, "scheduled_in": delay})
@@ -637,7 +700,8 @@ async def handle_firewall_authorize(request: web.Request) -> web.Response:
         authorize_firewall_ports, state.http_port, state.https_port
     )
     state.firewall = await asyncio.to_thread(check_firewall_status)
-    await state.broadcast_pcs({"type": "firewall", "firewall": state.firewall})
+    for r in state.rooms.values():
+        await state.broadcast_pcs(r, {"type": "firewall", "firewall": state.firewall})
     return web.json_response({"ok": authorized, "firewall": state.firewall})
 
 
@@ -645,6 +709,7 @@ async def handle_regenerate_pin(request: web.Request) -> web.Response:
     if not _is_authorized_admin(request):
         raise web.HTTPForbidden(text="No autorizado")
     state: ScannerAppState = request.app["state"]
+    room_id = _normalize_room(request.query.get("room"))
     if state.pin_from_env:
         return web.json_response(
             {
@@ -655,21 +720,22 @@ async def handle_regenerate_pin(request: web.Request) -> web.Response:
         )
 
     state.pin = _regenerate_pin()
-    for ws in list(state.phone_sockets.keys()):
-        try:
-            await ws.send_json({"type": "auth_error", "message": "PIN renovado"})
-            await ws.close()
-        except Exception:
-            pass
-    state.phone_sockets.clear()
-    await state.broadcast_pcs({"type": "phones", "phones": []})
+    for r in state.rooms.values():
+        for ws in list(r.phone_sockets.keys()):
+            try:
+                await ws.send_json({"type": "auth_error", "message": "PIN renovado"})
+                await ws.close()
+            except Exception:
+                pass
+        r.phone_sockets.clear()
+        await state.broadcast_pcs(r, {"type": "phones", "phones": []})
 
     return web.json_response(
         {
             "ok": True,
             "pin": state.pin,
-            "scanner_url": state.scanner_url(include_pin=True, request=request),
-            "qr_svg": state.qr_svg(request=request),
+            "scanner_url": state.scanner_url(include_pin=True, request=request, room_id=room_id),
+            "qr_svg": state.qr_svg(request=request, room_id=room_id),
         }
     )
 
@@ -678,8 +744,9 @@ async def handle_clear_history(request: web.Request) -> web.Response:
     if not _is_authorized_admin(request):
         raise web.HTTPForbidden()
     state: ScannerAppState = request.app["state"]
-    state.history.clear()
-    await state.broadcast_pcs({"type": "history_cleared"})
+    room = state.get_room(request.query.get("room"))
+    room.history.clear()
+    await state.broadcast_pcs(room, {"type": "history_cleared"})
     return web.json_response({"ok": True})
 
 
@@ -687,15 +754,17 @@ async def handle_export_csv(request: web.Request) -> web.Response:
     if not _is_authorized_admin(request):
         raise web.HTTPForbidden()
     state: ScannerAppState = request.app["state"]
+    room = state.get_room(request.query.get("room"))
     output = io.StringIO()
     output.write("\ufeff")
     writer = csv.writer(output)
-    writer.writerow(["ID", "Fecha_Hora", "Codigo", "Cantidad", "Formato", "Dispositivo", "Escrito_en_PC"])
-    for item in reversed(state.history):
+    writer.writerow(["ID", "Fecha_Hora", "Sala", "Codigo", "Cantidad", "Formato", "Dispositivo", "Escrito_en_PC"])
+    for item in reversed(room.history):
         writer.writerow(
             [
                 item["id"],
                 item["timestamp"],
+                item.get("room", room.room_id),
                 item["code"],
                 item.get("qty", 1),
                 item["format"],
@@ -703,7 +772,7 @@ async def handle_export_csv(request: web.Request) -> web.Response:
                 "SI" if item["typed"] else "NO",
             ]
         )
-    filename = f"escaneos_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"escaneos_{room.room_id}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
     return web.Response(
         text=output.getvalue(),
         content_type="text/csv",
@@ -716,7 +785,8 @@ async def handle_http_scan(request: web.Request) -> web.Response:
     state: ScannerAppState = request.app["state"]
     body = await request.json()
     pin = str(body.get("pin", "")).strip()
-    if not (_is_localhost(request) and not state.cloud_mode):
+    room_id = _normalize_room(body.get("room") or request.query.get("room"))
+    if not (state.pin_disabled or (_is_localhost(request) and not state.cloud_mode)):
         if not pin or not secrets.compare_digest(pin, state.pin):
             return web.json_response({"ok": False, "error": "PIN inválido"}, status=401)
 
@@ -725,6 +795,7 @@ async def handle_http_scan(request: web.Request) -> web.Response:
         fmt=str(body.get("format", "barcode")),
         device_name=str(body.get("device", "Teléfono")),
         qty=int(body.get("qty", 1)),
+        room_id=room_id,
     )
     return web.json_response(res)
 
@@ -759,6 +830,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
     state: ScannerAppState = request.app["state"]
     role = request.query.get("role", "phone")
     pin = _extract_pin(request)
+    room = state.get_room(request.query.get("room"))
     ws = web.WebSocketResponse(heartbeat=20.0)
     await ws.prepare(request)
 
@@ -768,15 +840,16 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
             await ws.send_json({"type": "auth_error", "message": "PIN requerido"})
             await ws.close(code=4003, message=b"Unauthorized")
             return ws
-        state.pc_sockets.add(ws)
+        room.pc_sockets.add(ws)
         try:
             await ws.send_json(
                 {
                     "type": "init",
-                    "settings": state.settings,
-                    "phones": state.phones_list(),
-                    "agents": state.agents_list(),
-                    "history": state.history[:100],
+                    "room": room.room_id,
+                    "settings": room.settings,
+                    "phones": room.phones_list(),
+                    "agents": room.agents_list(),
+                    "history": room.history[:100],
                     "firewall": state.firewall,
                 }
             )
@@ -784,14 +857,15 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                 if msg.type == WSMsgType.TEXT:
                     pass
         finally:
-            state.pc_sockets.discard(ws)
+            room.pc_sockets.discard(ws)
         return ws
 
-    # Validar PIN para teléfonos y agentes receptores Windows
-    if not pin or not secrets.compare_digest(pin, state.pin):
-        await ws.send_json({"type": "auth_error", "message": "PIN de vinculación incorrecto"})
-        await ws.close(code=4001, message=b"Invalid PIN")
-        return ws
+    # Validar PIN para teléfonos y agentes receptores Windows (salvo si SCANNER_PIN=public/off)
+    if not state.pin_disabled:
+        if not pin or not secrets.compare_digest(pin, state.pin):
+            await ws.send_json({"type": "auth_error", "message": "PIN de vinculación incorrecto"})
+            await ws.close(code=4001, message=b"Invalid PIN")
+            return ws
 
     # 2. Rol: Agente Receptor en PC Windows (receptor_pc.py conectado a Render)
     if role == "pc_agent":
@@ -799,12 +873,13 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         agent_info = {
             "host": host_name,
             "ip": _client_ip(request),
+            "room": room.room_id,
             "connected_at": datetime.datetime.now().strftime("%H:%M:%S"),
         }
-        state.agent_sockets[ws] = agent_info
-        await state.broadcast_pcs({"type": "agents", "agents": state.agents_list()})
+        room.agent_sockets[ws] = agent_info
+        await state.broadcast_pcs(room, {"type": "agents", "agents": room.agents_list()})
         try:
-            await ws.send_json({"type": "agent_ready", "settings": state.settings})
+            await ws.send_json({"type": "agent_ready", "room": room.room_id, "settings": room.settings})
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     try:
@@ -813,14 +888,22 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         continue
                     if data.get("type") == "agent_ack":
                         sid = int(data.get("scan_id", 0))
-                        fut = state.pending_agent_acks.get(sid)
-                        if fut and not fut.done():
-                            fut.set_result(bool(data.get("ok", True)))
+                        pending = state.pending_agent_acks.get(sid)
+                        if pending:
+                            fut, remaining = pending
+                            ok_val = bool(data.get("ok", True))
+                            if ok_val and not fut.done():
+                                fut.set_result(True)
+                            else:
+                                remaining -= 1
+                                state.pending_agent_acks[sid] = (fut, remaining)
+                                if remaining <= 0 and not fut.done():
+                                    fut.set_result(False)
                     elif data.get("type") == "ping":
                         await ws.send_json({"type": "pong"})
         finally:
-            state.agent_sockets.pop(ws, None)
-            await state.broadcast_pcs({"type": "agents", "agents": state.agents_list()})
+            room.agent_sockets.pop(ws, None)
+            await state.broadcast_pcs(room, {"type": "agents", "agents": room.agents_list()})
         return ws
 
     # 3. Rol: Teléfono Escáner
@@ -830,17 +913,19 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
     phone_info = {
         "device": dev_name,
         "ip": remote_ip,
+        "room": room.room_id,
         "connected_at": datetime.datetime.now().strftime("%H:%M:%S"),
     }
-    state.phone_sockets[ws] = phone_info
-    await state.broadcast_pcs({"type": "phones", "phones": state.phones_list()})
+    room.phone_sockets[ws] = phone_info
+    await state.broadcast_pcs(room, {"type": "phones", "phones": room.phones_list()})
 
     try:
         await ws.send_json(
             {
                 "type": "paired",
                 "device": dev_name,
-                "settings": state.settings,
+                "room": room.room_id,
+                "settings": room.settings,
             }
         )
         async for msg in ws:
@@ -856,6 +941,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         fmt=str(data.get("format", "barcode")),
                         device_name=dev_name,
                         qty=int(data.get("qty", 1)),
+                        room_id=room.room_id,
                     )
                     await ws.send_json(
                         {
@@ -868,8 +954,8 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                 elif mtype == "ping":
                     await ws.send_json({"type": "pong"})
     finally:
-        state.phone_sockets.pop(ws, None)
-        await state.broadcast_pcs({"type": "phones", "phones": state.phones_list()})
+        room.phone_sockets.pop(ws, None)
+        await state.broadcast_pcs(room, {"type": "phones", "phones": room.phones_list()})
 
     return ws
 
