@@ -14,6 +14,7 @@ import re
 import socket
 import sys
 from urllib.parse import quote, urlparse
+from urllib.request import urlopen
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -84,9 +85,22 @@ def load_or_prompt_config(
         changed = True
 
     if not pin:
-        while not pin:
-            pin = input("  2) Ingresa tu SCANNER_PIN configurado en Render (o 'public' si no tiene): ").strip()
-        changed = True
+        server_requires_pin = True
+        try:
+            with urlopen(f"{url}/api/status", timeout=8) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+                if st.get("pin_disabled") or not st.get("auth_required"):
+                    server_requires_pin = False
+        except Exception:
+            pass
+
+        if not server_requires_pin:
+            pin = "public"
+            changed = True
+        else:
+            raw_p = input("  2) Ingresa tu SCANNER_PIN de Render (o Enter si es acceso libre): ").strip()
+            pin = raw_p or "public"
+            changed = True
 
     if not room_raw:
         default_room = normalize_room(socket.gethostname() or "principal")

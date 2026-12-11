@@ -145,11 +145,13 @@ def _is_authorized_admin(request: web.Request) -> bool:
     return bool(pin) and secrets.compare_digest(pin, state.pin)
 
 
-def _load_or_create_pin() -> tuple[str, bool]:
-    """Retorna (pin, viene_de_env)."""
+def _load_or_create_pin(cloud_mode: bool = False) -> tuple[str, bool]:
+    """Retorna (pin, viene_de_env). En Render sin SCANNER_PIN configurado, permite acceso abierto por Salas."""
     env_pin = os.environ.get("SCANNER_PIN", "").strip()
     if env_pin:
         return env_pin, True
+    if cloud_mode:
+        return "public", False
 
     CERTS_DIR.mkdir(parents=True, exist_ok=True)
     if PIN_PATH.exists():
@@ -294,7 +296,7 @@ class ScannerAppState:
         self.local_ips = local_ips or ["127.0.0.1"]
         self.selected_ip = self.local_ips[0]
         self.ca_crt_path = ca_crt
-        self.pin, self.pin_from_env = _load_or_create_pin()
+        self.pin, self.pin_from_env = _load_or_create_pin(cloud_mode=cloud_mode)
         self.pin_disabled = self.pin.lower() in ("off", "public", "none")
         self.base_settings = _load_settings()
         self.rooms: dict[str, RoomState] = {}

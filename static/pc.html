@@ -611,8 +611,13 @@
 
   <script>
     const urlParams = new URLSearchParams(location.search);
+    const isLikelyLocal = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
     let adminPin = urlParams.get('pin') || localStorage.getItem('pc_admin_pin') || '';
-    let currentRoom = (urlParams.get('room') || localStorage.getItem('pc_room') || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+    let savedRoom = localStorage.getItem('pc_room') || '';
+    if (!urlParams.get('room') && !savedRoom && !isLikelyLocal) {
+      savedRoom = `sala-${Math.floor(1000 + Math.random() * 9000)}`;
+    }
+    let currentRoom = (urlParams.get('room') || savedRoom || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
     let isCloudMode = false;
     let wsInstance = null;
     let historyItems = [];
@@ -805,6 +810,9 @@
         els.appSubtitle.textContent = 'Multi-equipo por Salas · Funciona por Wi-Fi o datos móviles 4G/5G';
         els.ipSelect.style.display = 'none';
         if (data.pin_from_env || data.pin_disabled) els.btnRegenPin.style.display = 'none';
+        if (data.pin_disabled) {
+          els.pinDisplay.closest('.pin-row').style.display = 'none';
+        }
         els.stepsList.innerHTML = `
           <li>Elige una <strong>Estación / Sala</strong> única para tu PC (ej. <code>caja1</code>, <code>bodega</code>) y escanea el QR con tu teléfono.</li>
           <li>Abre <strong><code>Conectar_PC_a_Render.bat</code></strong> en tu Windows con esa misma sala para escribir en tu teclado sin cruzarte con otros equipos.</li>
