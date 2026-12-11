@@ -10,9 +10,13 @@ certs/
 *.pem
 .env
 
-# Caché de Python y SO
+# Caché de Python, empaquetado exe y SO
 __pycache__/
 *.py[cod]
 *$py.class
+build/
+dist/
+*.spec
+*.exe
 .DS_Store
 Thumbs.db

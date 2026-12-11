@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import os
 import re
 import socket
 import sys
@@ -23,9 +24,15 @@ import aiohttp
 
 from keyboard_wedge import IS_WINDOWS, copy_to_clipboard, type_barcode
 
-BASE_DIR = Path(__file__).resolve().parent
-CONFIG_DIR = BASE_DIR / "certs"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+if IS_FROZEN:
+    _appdata = os.environ.get("APPDATA") or str(Path.home())
+    CONFIG_DIR = Path(_appdata) / "PistolaScanner"
+else:
+    CONFIG_DIR = BASE_DIR / "certs"
 CLOUD_CONFIG_PATH = CONFIG_DIR / "cloud_config.json"
+DEFAULT_RENDER_URL = "https://pistolaescaneo.onrender.com"
 
 
 def normalize_render_url(raw: str) -> str:
@@ -80,8 +87,8 @@ def load_or_prompt_config(
         print("  CONFIGURACIÓN INICIAL — CONECTAR PC A RENDER")
         print("=" * 64)
         while not url:
-            raw_u = input("  1) Pega la URL de tu app en Render (ej. https://mi-scanner.onrender.com): ").strip()
-            url = normalize_render_url(raw_u)
+            raw_u = input(f"  1) URL de Render [Enter = {DEFAULT_RENDER_URL}]: ").strip()
+            url = normalize_render_url(raw_u or DEFAULT_RENDER_URL)
         changed = True
 
     if not pin:
@@ -105,7 +112,7 @@ def load_or_prompt_config(
     if not room_raw:
         default_room = normalize_room(socket.gethostname() or "principal")
         raw_r = input(
-            f"  3) Nombre de Estación/Sala para esta PC [Enter = '{default_room}', o ej: caja1, bodega]: "
+            f"  3) Estación/Sala (la que ves en la web, ej. sala-7464) [Enter = '{default_room}']: "
         ).strip()
         room = normalize_room(raw_r or default_room)
         changed = True
@@ -138,13 +145,14 @@ async def run_agent(
     opened_once = False
     start_ts = asyncio.get_running_loop().time()
 
+    reconfig_cmd = "PistolaReceptor.exe --reconfig" if IS_FROZEN else "Conectar_PC_a_Render.bat --reconfig"
     print("=" * 66)
     print("  RECEPTOR WINDOWS — PISTOLA SCANNER CLOUD (RENDER)")
     print("=" * 66)
     print(f"  Servidor Nube : {render_url}")
     print(f"  Estación/Sala : {room}")
     print(f"  Equipo Local  : {host_name}")
-    print("  Para cambiar URL, PIN o Sala: Conectar_PC_a_Render.bat --reconfig")
+    print(f"  Para cambiar URL, PIN o Sala: {reconfig_cmd}")
     print("=" * 66)
 
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=45, sock_read=65)
