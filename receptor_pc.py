@@ -112,29 +112,24 @@ def load_or_prompt_config(
 
     changed = False
     if not url:
-        print("=" * 64)
-        print("  CONFIGURACIÓN INICIAL — CONECTAR PC A RENDER")
-        print("=" * 64)
-        while not url:
+        if reconfig:
+            print("=" * 64)
+            print("  CONFIGURACIÓN — CONECTAR PC A RENDER")
+            print("=" * 64)
             raw_u = input(f"  1) URL de Render [Enter = {DEFAULT_RENDER_URL}]: ").strip()
             url = normalize_render_url(raw_u or DEFAULT_RENDER_URL)
+        else:
+            # Abrir el .exe y listo: usa directamente la URL oficial de Render.
+            url = DEFAULT_RENDER_URL
         changed = True
 
     if not pin:
-        server_requires_pin = True
-        try:
-            with urlopen(f"{url}/api/status", timeout=8) as resp:
-                st = json.loads(resp.read().decode("utf-8"))
-                if st.get("pin_disabled") or not st.get("auth_required"):
-                    server_requires_pin = False
-        except Exception:
-            pass
-
-        if not server_requires_pin:
-            pin = "public"
-        else:
-            raw_p = input("  2) Ingresa tu SCANNER_PIN de Render (o Enter si es acceso libre): ").strip()
+        if reconfig:
+            raw_p = input("  2) SCANNER_PIN de Render (Enter si es acceso libre): ").strip()
             pin = raw_p or "public"
+        else:
+            # Acceso libre por Salas. Si Render tuviera SCANNER_PIN, el panel web envía el PIN al conectar.
+            pin = "public"
         changed = True
 
     if room_raw:
