@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pistola Scanner — Panel de Control</title>
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #263248;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --blue: #3b82f6;
+      --blue-soft: rgba(59, 130, 246, 0.14);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #132038 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px;
+      line-height: 1.45;
+    }
+
+    .container { max-width: 1180px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand { display: flex; align-items: center; gap: 14px; }
+
+    .brand-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: var(--panel-2);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.18);
+    }
+
+    .brand h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.01em; }
+    .brand p { color: var(--muted); font-size: 0.88rem; }
+
+    .status-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    .pill.online {
+      background: var(--accent-soft);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+
+    .pill.warn {
+      background: var(--warn-soft);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; }
+    .pill.online .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .pill.warn .dot { background: var(--warn); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 370px 1fr;
+      gap: 22px;
+      align-items: start;
+    }
+
+    @media (max-width: 940px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: rgba(17, 24, 39, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 700;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .qr-box {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin: 0 auto 14px;
+      max-width: 250px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .qr-box svg { width: 100%; height: auto; display: block; }
+
+    .pin-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--panel-2);
+      padding: 10px 14px;
+      border-radius: 10px;
+      margin-bottom: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .pin-code {
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #34d399;
+    }
+
+    .url-box {
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-size: 0.78rem;
+      background: #0b111e;
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      padding: 9px 11px;
+      border-radius: 8px;
+      word-break: break-all;
+      margin-bottom: 12px;
+    }
+
+    .alert-box {
+      padding: 13px 14px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      margin-bottom: 14px;
+      border: 1px solid transparent;
+    }
+
+    .alert-warn {
+      background: var(--warn-soft);
+      border-color: rgba(245, 158, 11, 0.4);
+      color: #fde68a;
+    }
+
+    .alert-ok {
+      background: var(--accent-soft);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: #a7f3d0;
+    }
+
+    .alert-info {
+      background: var(--blue-soft);
+      border-color: rgba(59, 130, 246, 0.4);
+      color: #bfdbfe;
+    }
+
+    .steps-list {
+      font-size: 0.84rem;
+      color: var(--muted);
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .steps-list strong { color: var(--text); }
+    .steps-list a { color: #38bdf8; text-decoration: none; }
+    .steps-list a:hover { text-decoration: underline; }
+
+    button, select, input[type="text"], input[type="password"] {
+      font-family: inherit;
+      font-size: 0.88rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover { background: #283548; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #042f2e;
+      font-weight: 700;
+    }
+    .btn-primary:hover { background: var(--accent-hover); color: #fff; }
+
+    .btn-warn {
+      background: var(--warn);
+      border-color: var(--warn);
+      color: #1c1917;
+      font-weight: 700;
+      width: 100%;
+      margin-top: 9px;
+    }
+    .btn-warn:hover { background: #d97706; color: #fff; }
+
+    .btn-sm { padding: 6px 10px; font-size: 0.8rem; border-radius: 8px; }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+
+    .field select, .field input[type="text"] {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: #0b111e;
+      border: 1px solid var(--border);
+      color: var(--text);
+      outline: none;
+    }
+
+    .field select:focus, .field input[type="text"]:focus { border-color: var(--accent); }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border-radius: 12px;
+      margin-bottom: 16px;
+      border: 1px solid var(--border);
+    }
+
+    .switch { position: relative; display: inline-block; width: 48px; height: 26px; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer;
+      inset: 0; background: #475569;
+      transition: .2s; border-radius: 999px;
+    }
+    .slider:before {
+      position: absolute; content: "";
+      height: 20px; width: 20px;
+      left: 3px; bottom: 3px;
+      background: white; transition: .2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider { background: var(--accent); }
+    input:checked + .slider:before { transform: translateX(22px); }
+
+    .right-stack { display: flex; flex-direction: column; gap: 20px; }
+
+    .history-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .table-wrap {
+      max-height: 410px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #0b111e;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+
+    th {
+      text-align: left;
+      padding: 10px 14px;
+      background: #131c2e;
+      color: var(--muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid rgba(38, 50, 72, 0.55);
+      vertical-align: middle;
+    }
+
+    tr.flash-new { animation: rowFlash 1.2s ease-out; }
+    @keyframes rowFlash {
+      0% { background: rgba(16, 185, 129, 0.32); }
+      100% { background: transparent; }
+    }
+
+    .code-cell {
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-weight: 600;
+      color: #f1f5f9;
+      word-break: break-all;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      background: #1e293b;
+      color: #93c5fd;
+      border: 1px solid #334155;
+    }
+
+    .badge-qty {
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.35);
+      margin-left: 6px;
+    }
+
+    .empty-state {
+      padding: 42px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .phones-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .phone-chip {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+
+    /* Modal PIN para modo Render Nube */
+    .auth-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(9, 13, 22, 0.9);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 100;
+    }
+    .auth-overlay.open { display: flex; }
+    .auth-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 26px;
+      max-width: 390px;
+      width: 100%;
+    }
+    .auth-card input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0b111e;
+      color: var(--text);
+      font-size: 1.1rem;
+      text-align: center;
+      letter-spacing: 0.15em;
+      font-weight: 700;
+      margin: 14px 0;
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 5v14M8 5v14M12 5v14M17 5v14M21 5v14"/>
+            <line x1="1" y1="12" x2="23" y2="12" stroke="#34d399" stroke-width="2.4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 id="appTitle">Pistola Scanner</h1>
+          <p id="appSubtitle">Receptor USB virtual en Windows — Escribe directo donde tengas el cursor</p>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div id="agentStatusPill" class="pill warn" style="display:none;">
+          <span class="dot"></span>
+          <span id="agentStatusText">Receptor Windows desconectado</span>
+        </div>
+
+        <div id="phoneStatusPill" class="pill">
+          <span class="dot"></span>
+          <span id="phoneStatusText">Esperando teléfono...</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-title">
+          <span>📱 Conectar Teléfono</span>
+          <select id="ipSelect" style="background:#0b111e;color:#cbd5e1;border:1px solid var(--border);border-radius:7px;padding:4px 8px;font-size:0.78rem;"></select>
+        </div>
+
+        <div id="cloudAgentBanner" class="alert-box alert-info" style="display:none;"></div>
+
+        <div id="firewallBanner" class="alert-box alert-warn" style="display:none;">
+          <div id="firewallText"></div>
+          <button id="btnAuthorizeFirewall" class="btn btn-warn">
+            🛡️ Habilitar acceso Wi-Fi en Firewall
+          </button>
+        </div>
+
+        <div id="qrContainer" class="qr-box">
+          <span style="color:#64748b;font-size:0.85rem;">Generando QR...</span>
+        </div>
+
+        <div class="pin-row">
+          <div>
+            <div style="font-size:0.74rem;color:var(--muted);">PIN DE SEGURIDAD</div>
+            <div id="pinDisplay" class="pin-code">------</div>
+          </div>
+          <button id="btnRegenPin" class="btn btn-sm" title="Genera un nuevo PIN">
+            🔄 Nuevo PIN
+          </button>
+        </div>
+
+        <div id="urlDisplay" class="url-box">https://...</div>
+
+        <ol id="stepsList" class="steps-list">
+          <li>Escanea el código QR con la cámara de tu teléfono.</li>
+          <li><strong>Tip App (PWA):</strong> En el menú de Chrome/Safari del teléfono elige <strong>"Instalar aplicación / Agregar a inicio"</strong> para usarla a pantalla completa.</li>
+        </ol>
+
+        <div id="connectedPhonesList" class="phones-chips"></div>
+      </div>
+
+      <div class="right-stack">
+        <div class="card">
+          <div class="card-title">
+            <span>⌨️ Emulación de Pistola USB (Teclado en Windows)</span>
+            <button id="btnTestType" class="btn btn-sm btn-primary">
+              ⚡ Probar escritura en 3s
+            </button>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div style="font-weight:700;font-size:0.95rem;">Escribir automáticamente donde esté el cursor</div>
+              <div style="font-size:0.82rem;color:var(--muted);">Funciona en Excel, sistemas POS, navegador, Bloc de notas, ERP, etc.</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="chkEnabled" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-grid">
+            <div class="field">
+              <label for="selSuffix">Tecla al finalizar cada escaneo</label>
+              <select id="selSuffix">
+                <option value="enter">↵ Enter (Salto de línea / Confirmar POS)</option>
+                <option value="tab">⇥ Tab (Siguiente columna / campo)</option>
+                <option value="space">␣ Espacio</option>
+                <option value="none">∅ Ninguna (Solo escribir código)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="selMethod">Modo de inyección en Windows</label>
+              <select id="selMethod">
+                <option value="unicode">Pulsación directa USB (Unicode)</option>
+                <option value="clipboard">Pegado rápido (Portapapeles Ctrl+V)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="txtPrefix">Prefijo opcional</label>
+              <input type="text" id="txtPrefix" placeholder="Ej. vacío o SKU-" maxlength="20" />
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--muted);cursor:pointer;">
+              <input type="checkbox" id="chkCopyAlso" />
+              Dejar cada código copiado también en el portapapeles
+            </label>
+            <span id="saveIndicator" style="font-size:0.8rem;color:#34d399;opacity:0;transition:opacity 0.25s;">✓ Guardado</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="history-header">
+            <div style="font-weight:700;font-size:1rem;">
+              📋 Escaneos Recibidos <span id="scanCountBadge" class="badge" style="margin-left:6px;">0</span>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <a id="linkExportCsv" href="/api/history.csv" class="btn btn-sm" style="text-decoration:none;">📥 Exportar CSV (Excel)</a>
+              <button id="btnClearHistory" class="btn btn-sm">🗑️ Limpiar</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:90px;">Hora</th>
+                  <th>Código Escaneado</th>
+                  <th style="width:120px;">Formato</th>
+                  <th style="width:165px;">Origen</th>
+                  <th style="width:70px;">Acción</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody">
+                <tr>
+                  <td colspan="5" class="empty-state">
+                    Aún no hay códigos escaneados en esta sesión.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal PIN para Panel en Render -->
+  <div id="authModal" class="auth-overlay">
+    <div class="auth-card">
+      <h3 style="margin-bottom:8px;">☁️ Desbloquear Panel en Render</h3>
+      <p style="font-size:0.86rem;color:var(--muted);">
+        Ingresa el <strong>SCANNER_PIN</strong> que configuraste en Render (o el que aparece en los Logs de Render):
+      </p>
+      <input id="adminPinInput" type="password" placeholder="PIN de seguridad" />
+      <div id="authErrorMsg" style="color:#f87171;font-size:0.8rem;margin-bottom:10px;display:none;">
+        PIN incorrecto. Verifica tu variable SCANNER_PIN en Render.
+      </div>
+      <button id="btnUnlockAdmin" class="btn btn-primary" style="width:100%;">Abrir Panel</button>
+    </div>
+  </div>
+
+  <script>
+    let adminPin = new URLSearchParams(location.search).get('pin') || localStorage.getItem('pc_admin_pin') || '';
+    let isCloudMode = false;
+    let wsInstance = null;
+    let historyItems = [];
+
+    const els = {
+      appTitle: document.getElementById('appTitle'),
+      appSubtitle: document.getElementById('appSubtitle'),
+      agentStatusPill: document.getElementById('agentStatusPill'),
+      agentStatusText: document.getElementById('agentStatusText'),
+      cloudAgentBanner: document.getElementById('cloudAgentBanner'),
+      ipSelect: document.getElementById('ipSelect'),
+      qrContainer: document.getElementById('qrContainer'),
+      pinDisplay: document.getElementById('pinDisplay'),
+      urlDisplay: document.getElementById('urlDisplay'),
+      stepsList: document.getElementById('stepsList'),
+      phoneStatusPill: document.getElementById('phoneStatusPill'),
+      phoneStatusText: document.getElementById('phoneStatusText'),
+      connectedPhonesList: document.getElementById('connectedPhonesList'),
+      firewallBanner: document.getElementById('firewallBanner'),
+      firewallText: document.getElementById('firewallText'),
+      btnAuthorizeFirewall: document.getElementById('btnAuthorizeFirewall'),
+      btnRegenPin: document.getElementById('btnRegenPin'),
+      btnTestType: document.getElementById('btnTestType'),
+      chkEnabled: document.getElementById('chkEnabled'),
+      selSuffix: document.getElementById('selSuffix'),
+      selMethod: document.getElementById('selMethod'),
+      txtPrefix: document.getElementById('txtPrefix'),
+      chkCopyAlso: document.getElementById('chkCopyAlso'),
+      saveIndicator: document.getElementById('saveIndicator'),
+      historyBody: document.getElementById('historyBody'),
+      scanCountBadge: document.getElementById('scanCountBadge'),
+      linkExportCsv: document.getElementById('linkExportCsv'),
+      btnClearHistory: document.getElementById('btnClearHistory'),
+      authModal: document.getElementById('authModal'),
+      adminPinInput: document.getElementById('adminPinInput'),
+      authErrorMsg: document.getElementById('authErrorMsg'),
+      btnUnlockAdmin: document.getElementById('btnUnlockAdmin'),
+    };
+
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      if (adminPin) h['X-Scanner-Pin'] = adminPin;
+      return h;
+    }
+
+    function renderCloudAgents(agents) {
+      if (!isCloudMode) {
+        els.agentStatusPill.style.display = 'none';
+        els.cloudAgentBanner.style.display = 'none';
+        return;
+      }
+      els.agentStatusPill.style.display = 'inline-flex';
+      const list = agents || [];
+      if (list.length > 0) {
+        els.agentStatusPill.className = 'pill online';
+        els.agentStatusText.textContent = `💻 PC Conectada: ${list[0].host}`;
+        els.cloudAgentBanner.className = 'alert-box alert-ok';
+        els.cloudAgentBanner.style.display = 'block';
+        els.cloudAgentBanner.innerHTML = `✓ <strong>Tu PC Windows (${escapeHtml(list[0].host)}) está conectada a Render.</strong> Cada escaneo del teléfono se escribirá al instante en tu teclado.`;
+      } else {
+        els.agentStatusPill.className = 'pill warn';
+        els.agentStatusText.textContent = '💻 PC Windows no conectada';
+        els.cloudAgentBanner.className = 'alert-box alert-info';
+        els.cloudAgentBanner.style.display = 'block';
+        els.cloudAgentBanner.innerHTML = `☁️ <strong>Servidor Render listo.</strong> Abre <code>Conectar_PC_a_Render.bat</code> en tu Windows para recibir los códigos como teclado USB.`;
+      }
+    }
+
+    function renderFirewall(fw) {
+      if (!fw || isCloudMode) {
+        els.firewallBanner.style.display = 'none';
+        return;
+      }
+      if (fw.rule_exists) {
+        els.firewallBanner.className = 'alert-box alert-ok';
+        els.firewallBanner.style.display = 'block';
+        els.firewallText.innerHTML = '✓ <strong>Firewall Wi-Fi listo:</strong> Tu teléfono tiene permiso para conectarse a esta PC.';
+        els.btnAuthorizeFirewall.style.display = 'none';
+      } else {
+        els.firewallBanner.className = 'alert-box alert-warn';
+        els.firewallBanner.style.display = 'block';
+        els.firewallText.innerHTML = '⚠️ Habilita el puerto local en el Firewall de Windows (1 sola vez):';
+        els.btnAuthorizeFirewall.style.display = 'inline-flex';
+      }
+    }
+
+    function renderPhones(phones) {
+      const count = (phones || []).length;
+      if (count > 0) {
+        els.phoneStatusPill.classList.add('online');
+        els.phoneStatusText.textContent = count === 1
+          ? `📱 ${phones[0].device}`
+          : `📱 ${count} teléfonos conectados`;
+      } else {
+        els.phoneStatusPill.classList.remove('online');
+        els.phoneStatusText.textContent = 'Esperando teléfono...';
+      }
+      els.connectedPhonesList.innerHTML = (phones || [])
+        .map(p => `<span class="phone-chip">📱 ${escapeHtml(p.device)} · ${escapeHtml(p.connected_at)}</span>`)
+        .join('');
+    }
+
+    function applySettingsUI(s) {
+      if (!s) return;
+      els.chkEnabled.checked = !!s.enabled;
+      els.selSuffix.value = s.suffix || 'enter';
+      els.selMethod.value = s.method || 'unicode';
+      els.txtPrefix.value = s.prefix || '';
+      els.chkCopyAlso.checked = !!s.copy_also;
+    }
+
+    function renderHistory(flashFirst = false) {
+      els.scanCountBadge.textContent = String(historyItems.length);
+      if (!historyItems.length) {
+        els.historyBody.innerHTML = `
+          <tr>
+            <td colspan="5" class="empty-state">
+              Aún no hay códigos escaneados en esta sesión.<br/>
+              Escanea el QR con tu teléfono o pulsa <strong>"Probar escritura en 3s"</strong> arriba.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      els.historyBody.innerHTML = historyItems.map((item, idx) => {
+        const cls = (flashFirst && idx === 0) ? 'class="flash-new"' : '';
+        const qtyBadge = (item.qty && item.qty > 1) ? `<span class="badge badge-qty">x${item.qty}</span>` : '';
+        const statusDot = item.typed ? '✓ ' : '☁️ ';
+        return `
+          <tr ${cls}>
+            <td style="color:var(--muted);font-size:0.8rem;">${escapeHtml(item.time_short || item.timestamp)}</td>
+            <td class="code-cell">${escapeHtml(item.code)}${qtyBadge}</td>
+            <td><span class="badge">${statusDot}${escapeHtml(item.format)}</span></td>
+            <td style="color:var(--muted);font-size:0.8rem;">${escapeHtml(item.device)}</td>
+            <td>
+              <button class="btn btn-sm" onclick="copyText(${JSON.stringify(item.code)}, this)">Copiar</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function copyText(txt, btn) {
+      try {
+        await navigator.clipboard.writeText(txt);
+        const old = btn.textContent;
+        btn.textContent = '✓';
+        setTimeout(() => { btn.textContent = old; }, 900);
+      } catch (_) {}
+    }
+
+    async function loadStatus(ipOverride = '') {
+      const qs = ipOverride ? `?ip=${encodeURIComponent(ipOverride)}` : '';
+      const res = await fetch(`/api/status${qs}`, { headers: authHeaders() });
+      const data = await res.json();
+
+      isCloudMode = !!data.cloud_mode;
+
+      if (data.auth_required) {
+        els.authModal.classList.add('open');
+        return false;
+      }
+
+      els.authModal.classList.remove('open');
+      if (adminPin) {
+        localStorage.setItem('pc_admin_pin', adminPin);
+      }
+
+      if (isCloudMode) {
+        els.appTitle.textContent = 'Pistola Scanner Cloud (Render)';
+        els.appSubtitle.textContent = 'HTTPS oficial sin alertas · Funciona por Wi-Fi o datos móviles 4G/5G';
+        els.ipSelect.style.display = 'none';
+        if (data.pin_from_env) els.btnRegenPin.style.display = 'none';
+        els.stepsList.innerHTML = `
+          <li>Escanea el código QR con cualquier teléfono (Wi-Fi o datos 4G/5G, <strong>sin alertas de certificado</strong>).</li>
+          <li>Abre <strong><code>Conectar_PC_a_Render.bat</code></strong> en tu PC Windows para recibir cada escaneo directo en tu teclado.</li>
+          <li><strong>Tip App (PWA):</strong> Toca <strong>"Instalar aplicación / Agregar a pantalla de inicio"</strong> en tu teléfono.</li>
+        `;
+      } else {
+        els.ipSelect.style.display = 'inline-block';
+        els.ipSelect.innerHTML = (data.local_ips || [])
+          .map(ip => `<option value="${ip}" ${ip === data.selected_ip ? 'selected' : ''}>Wi-Fi / IP: ${ip}</option>`)
+          .join('');
+        els.stepsList.innerHTML = `
+          <li>Conecta tu teléfono a la <strong>misma red Wi-Fi</strong> y escanea el QR.</li>
+          <li>La primera vez toca <strong>Configuración avanzada → Continuar</strong> en el aviso HTTPS local.</li>
+          <li><strong>Tip App (PWA):</strong> Elige <strong>"Agregar a pantalla de inicio"</strong> en el navegador móvil.</li>
+        `;
+      }
+
+      els.qrContainer.innerHTML = data.qr_svg;
+      els.pinDisplay.textContent = data.pin;
+      els.urlDisplay.textContent = data.scanner_url;
+      els.linkExportCsv.href = adminPin ? `/api/history.csv?pin=${encodeURIComponent(adminPin)}` : '/api/history.csv';
+
+      applySettingsUI(data.settings);
+      renderPhones(data.phones);
+      renderCloudAgents(data.agents);
+      renderFirewall(data.firewall);
+      historyItems = data.history || [];
+      renderHistory(false);
+      connectWS();
+      return true;
+    }
+
+    els.btnUnlockAdmin.addEventListener('click', async () => {
+      adminPin = els.adminPinInput.value.trim();
+      const ok = await loadStatus();
+      els.authErrorMsg.style.display = ok ? 'none' : 'block';
+    });
+
+    els.adminPinInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') els.btnUnlockAdmin.click();
+    });
+
+    async function saveSettings() {
+      const payload = {
+        enabled: els.chkEnabled.checked,
+        suffix: els.selSuffix.value,
+        method: els.selMethod.value,
+        prefix: els.txtPrefix.value,
+        copy_also: els.chkCopyAlso.checked,
+      };
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload),
+      });
+      els.saveIndicator.style.opacity = '1';
+      setTimeout(() => { els.saveIndicator.style.opacity = '0'; }, 1200);
+    }
+
+    els.ipSelect.addEventListener('change', () => loadStatus(els.ipSelect.value));
+    els.chkEnabled.addEventListener('change', saveSettings);
+    els.selSuffix.addEventListener('change', saveSettings);
+    els.selMethod.addEventListener('change', saveSettings);
+    els.chkCopyAlso.addEventListener('change', saveSettings);
+
+    let prefixTimer = null;
+    els.txtPrefix.addEventListener('input', () => {
+      clearTimeout(prefixTimer);
+      prefixTimer = setTimeout(saveSettings, 400);
+    });
+
+    els.btnAuthorizeFirewall.addEventListener('click', async () => {
+      els.btnAuthorizeFirewall.disabled = true;
+      els.btnAuthorizeFirewall.textContent = 'Esperando confirmación de Windows...';
+      try {
+        const res = await fetch('/api/firewall/authorize', { method: 'POST', headers: authHeaders() });
+        const data = await res.json();
+        renderFirewall(data.firewall);
+      } finally {
+        els.btnAuthorizeFirewall.disabled = false;
+        els.btnAuthorizeFirewall.textContent = '🛡️ Habilitar acceso Wi-Fi en Firewall';
+      }
+    });
+
+    els.btnRegenPin.addEventListener('click', async () => {
+      const res = await fetch('/api/pin/regenerate', { method: 'POST', headers: authHeaders() });
+      const data = await res.json();
+      if (data.ok) {
+        els.pinDisplay.textContent = data.pin;
+        els.urlDisplay.textContent = data.scanner_url;
+        els.qrContainer.innerHTML = data.qr_svg;
+      }
+    });
+
+    els.btnTestType.addEventListener('click', async () => {
+      els.btnTestType.disabled = true;
+      await fetch('/api/test-type', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ delay: 3.0, code: '7501055300075' }),
+      });
+      let left = 3;
+      els.btnTestType.textContent = `Haz clic donde escribir... (${left}s)`;
+      const iv = setInterval(() => {
+        left -= 1;
+        if (left > 0) {
+          els.btnTestType.textContent = `Haz clic donde escribir... (${left}s)`;
+        } else {
+          clearInterval(iv);
+          els.btnTestType.textContent = '✓ ¡Código enviado!';
+          setTimeout(() => {
+            els.btnTestType.disabled = false;
+            els.btnTestType.textContent = '⚡ Probar escritura en 3s';
+          }, 1200);
+        }
+      }, 1000);
+    });
+
+    els.btnClearHistory.addEventListener('click', async () => {
+      await fetch('/api/history/clear', { method: 'POST', headers: authHeaders() });
+    });
+
+    function connectWS() {
+      if (wsInstance && (wsInstance.readyState === WebSocket.OPEN || wsInstance.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const pinParam = adminPin ? `&pin=${encodeURIComponent(adminPin)}` : '';
+      wsInstance = new WebSocket(`${proto}//${location.host}/ws?role=pc${pinParam}`);
+      wsInstance.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'phones') renderPhones(msg.phones);
+          else if (msg.type === 'agents') renderCloudAgents(msg.agents);
+          else if (msg.type === 'settings') applySettingsUI(msg.settings);
+          else if (msg.type === 'firewall') renderFirewall(msg.firewall);
+          else if (msg.type === 'new_scan' && msg.entry) {
+            historyItems.unshift(msg.entry);
+            renderHistory(true);
+          } else if (msg.type === 'history_cleared') {
+            historyItems = [];
+            renderHistory(false);
+          }
+        } catch (_) {}
+      };
+      wsInstance.onclose = () => {
+        wsInstance = null;
+        if (!els.authModal.classList.contains('open')) {
+          setTimeout(connectWS, 2000);
+        }
+      };
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>

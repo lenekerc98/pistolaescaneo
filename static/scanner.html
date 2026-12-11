@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pistola Scan" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link id="manifestLink" rel="manifest" href="/manifest.json" />
+  <title>Pistola Scanner</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #283548;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --emerald-bright: #34d399;
+      --laser: #ef4444;
+      --amber: #f59e0b;
+      --ice: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      touch-action: manipulation;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      background: #090d16;
+      border-bottom: 1px solid var(--border);
+      z-index: 15;
+      gap: 6px;
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .conn-pill.ok {
+      background: rgba(16, 185, 129, 0.15);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: var(--emerald-bright);
+    }
+
+    .conn-pill.err {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+
+    .conn-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 37px;
+      height: 37px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 1rem;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .icon-btn.active {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: var(--emerald);
+      color: var(--emerald-bright);
+    }
+
+    .icon-btn.sleep-on {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--ice);
+      color: #7dd3fc;
+    }
+
+    .icon-btn.torch-on {
+      background: rgba(245, 158, 11, 0.28);
+      border-color: var(--amber);
+      color: #fde68a;
+    }
+
+    /* Visor de cámara — SIN filtros CSS en <video> para usar Hardware Overlay directo y NO calentar GPU */
+    .viewport {
+      position: relative;
+      flex: 1;
+      background: #000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    video#cam {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .hud-top-bar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      z-index: 12;
+      pointer-events: none;
+    }
+
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .hud-chip {
+      font-size: 0.71rem;
+      font-weight: 700;
+      color: #e2e8f0;
+      background: rgba(9, 13, 22, 0.80);
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .hud-chip.accent {
+      border-color: rgba(16, 185, 129, 0.55);
+      color: var(--emerald-bright);
+    }
+
+    .focus-ring {
+      position: absolute;
+      width: 64px;
+      height: 64px;
+      margin-left: -32px;
+      margin-top: -32px;
+      border: 2px solid #34d399;
+      border-radius: 12px;
+      pointer-events: none;
+      z-index: 11;
+      opacity: 0;
+    }
+
+    .focus-ring.show {
+      animation: focusLock 0.65s ease-out forwards;
+    }
+
+    @keyframes focusLock {
+      0% { opacity: 1; transform: scale(1.3); border-color: #fbbf24; }
+      55% { opacity: 1; transform: scale(0.96); border-color: #34d399; }
+      100% { opacity: 0; transform: scale(1.0); }
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .reticle {
+      position: relative;
+      width: min(86vw, 344px);
+      height: min(44vw, 180px);
+      border-radius: 18px;
+      box-shadow: 0 0 0 2000px rgba(5, 9, 16, 0.45);
+      border: 2px solid rgba(148, 163, 184, 0.45);
+    }
+
+    .reticle.armed {
+      border-color: #f87171;
+    }
+
+    .reticle.hit {
+      border-color: var(--emerald-bright);
+    }
+
+    .corner {
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      border-color: #fff;
+      border-style: solid;
+    }
+    .reticle.armed .corner { border-color: #ef4444; }
+    .reticle.hit .corner { border-color: var(--emerald-bright); }
+
+    .c-tl { top: -2px; left: -2px; border-width: 4px 0 0 4px; border-top-left-radius: 16px; }
+    .c-tr { top: -2px; right: -2px; border-width: 4px 4px 0 0; border-top-right-radius: 16px; }
+    .c-bl { bottom: -2px; left: -2px; border-width: 0 0 4px 4px; border-bottom-left-radius: 16px; }
+    .c-br { bottom: -2px; right: -2px; border-width: 0 4px 4px 0; border-bottom-right-radius: 16px; }
+
+    .laser-line {
+      position: absolute;
+      left: 5%;
+      right: 5%;
+      top: 50%;
+      height: 2px;
+      background: rgba(239, 68, 68, 0.55);
+      transform: translateY(-50%);
+    }
+
+    .reticle.armed .laser-line {
+      height: 3px;
+      background: #ff3b3b;
+      box-shadow: 0 0 12px #ef4444;
+    }
+
+    .reticle.hit .laser-line {
+      height: 3px;
+      background: var(--emerald-bright);
+    }
+
+    .aim-hint {
+      margin-top: 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: rgba(248, 250, 252, 0.92);
+      background: rgba(9, 13, 22, 0.82);
+      padding: 5px 12px;
+      border-radius: 999px;
+      text-align: center;
+      max-width: 90vw;
+    }
+
+    .hud-bottom-stack {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      z-index: 12;
+      pointer-events: none;
+    }
+
+    .zoom-bar {
+      pointer-events: auto;
+      display: none;
+      gap: 4px;
+      background: rgba(9, 13, 22, 0.85);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .zoom-btn {
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .zoom-btn.active {
+      background: var(--emerald);
+      color: #03221c;
+    }
+
+    /* Pantalla de Modo Frío / Reposo Automático */
+    .sleep-overlay {
+      position: absolute;
+      inset: 0;
+      background: #090d16;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      z-index: 13;
+    }
+
+    .sleep-overlay.open {
+      display: flex;
+    }
+
+    /* Panel inferior */
+    .deck {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 15;
+    }
+
+    .last-scan-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #0b111e;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 12px;
+      min-height: 48px;
+    }
+
+    .last-code {
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 0.94rem;
+      font-weight: 700;
+      color: #f8fafc;
+      word-break: break-all;
+    }
+
+    .last-meta {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .resend-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: #cbd5e1;
+      font-size: 0.75rem;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mode-switch {
+      display: flex;
+      background: #0b111e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      flex: 1;
+    }
+
+    .mode-btn {
+      flex: 1;
+      padding: 7px 6px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.77rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mode-btn.active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .qty-box {
+      display: flex;
+      align-items: center;
+      background: #0b111e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .qty-btn {
+      width: 32px;
+      height: 34px;
+      border: none;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .qty-val {
+      padding: 0 8px;
+      font-size: 0.81rem;
+      font-weight: 700;
+      color: var(--emerald-bright);
+      min-width: 34px;
+      text-align: center;
+    }
+
+    .small-btn {
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .trigger-btn {
+      width: 100%;
+      height: 64px;
+      border-radius: 16px;
+      border: none;
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      color: #03221c;
+      font-size: 1.12rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 6px 18px rgba(16, 185, 129, 0.3);
+      cursor: pointer;
+    }
+
+    .trigger-btn.armed {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      color: #ffffff;
+    }
+
+    .trigger-btn.continuous-active {
+      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+      color: #ffffff;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 9, 16, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 360px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+    }
+
+    .modal h3 { font-size: 1.08rem; margin-bottom: 8px; }
+    .modal p { font-size: 0.85rem; color: var(--muted); margin-bottom: 14px; line-height: 1.4; }
+
+    .modal input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0b111e;
+      color: var(--text);
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    .btn-modal {
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-modal.primary {
+      background: var(--emerald);
+      border-color: var(--emerald);
+      color: #03221c;
+    }
+
+    .cam-fallback {
+      position: absolute;
+      inset: 0;
+      background: #0b111e;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      z-index: 14;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div id="connPill" class="conn-pill">
+        <span class="conn-dot"></span>
+        <span id="connText">Conectando...</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btnInstall" class="icon-btn" title="Instalar como App" style="display:none;">📲</button>
+        <button id="btnSleep" class="icon-btn" title="Modo Frío: Pausar cámara para no gastar batería ni calentar">❄️</button>
+        <button id="btnSound" class="icon-btn active" title="Sonido Beep">🔊</button>
+        <button id="btnTorch" class="icon-btn" title="Linterna" style="display:none;">🔦</button>
+        <label class="icon-btn" title="Escanear desde foto">
+          📷
+          <input id="fileInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+        </label>
+      </div>
+    </div>
+
+    <div id="viewport" class="viewport">
+      <video id="cam" autoplay playsinline muted></video>
+
+      <div id="focusRing" class="focus-ring"></div>
+
+      <div class="hud-top-bar">
+        <div class="hud-group">
+          <button id="engineBadge" class="hud-chip" title="Toca para alternar motor Nativo / ZXing">
+            ⚡ Motor...
+          </button>
+        </div>
+
+        <div class="hud-group">
+          <button id="btnSwitchLens" class="hud-chip accent" style="display:none;" title="Cambiar lente trasero">
+            🔄 Lente
+          </button>
+        </div>
+      </div>
+
+      <div class="overlay">
+        <div id="reticle" class="reticle">
+          <div class="corner c-tl"></div>
+          <div class="corner c-tr"></div>
+          <div class="corner c-bl"></div>
+          <div class="corner c-br"></div>
+          <div class="laser-line"></div>
+        </div>
+        <div id="aimHint" class="aim-hint">Pulsa el gatillo para escanear</div>
+      </div>
+
+      <div class="hud-bottom-stack">
+        <div id="zoomBar" class="zoom-bar"></div>
+      </div>
+
+      <!-- Pantalla de Modo Frío / Ahorro Térmico -->
+      <div id="sleepOverlay" class="sleep-overlay">
+        <div style="font-size:2.4rem;margin-bottom:10px;">❄️</div>
+        <h3 style="margin-bottom:6px;color:#7dd3fc;">Cámara en Reposo (Modo Frío)</h3>
+        <p style="font-size:0.84rem;color:var(--muted);max-width:280px;">
+          La cámara se pausó automáticamente tras 45 s sin uso para mantener tu teléfono frío y ahorrar batería.<br/><br/>
+          <strong>Toca el botón verde DISPARAR abajo</strong> para despertar y escanear al instante.
+        </p>
+      </div>
+
+      <div id="camFallback" class="cam-fallback">
+        <div style="font-size:2.2rem;margin-bottom:10px;">📷</div>
+        <h3 style="margin-bottom:8px;">Permiso de Cámara Requerido</h3>
+        <p id="camErrorMsg" style="font-size:0.86rem;color:var(--muted);margin-bottom:16px;max-width:300px;">
+          Asegúrate de abrir este enlace en Chrome o Safari por HTTPS y aceptar el acceso a la cámara.
+        </p>
+        <button id="btnRetryCam" class="btn-modal primary" style="margin-bottom:10px;">Reintentar Cámara</button>
+      </div>
+    </div>
+
+    <div class="deck">
+      <div class="last-scan-card">
+        <div style="min-width:0;flex:1;">
+          <div id="lastCode" class="last-code" style="color:var(--muted);font-weight:500;font-size:0.85rem;">
+            Listo — Modo bajo consumo activo (0% CPU en espera)
+          </div>
+          <div id="lastMeta" class="last-meta">Para códigos pequeños prueba el botón 1.5x o 2x a ~18 cm</div>
+        </div>
+        <button id="btnResend" class="resend-btn" style="display:none;">↻ Reenviar</button>
+      </div>
+
+      <div class="controls-row">
+        <div class="mode-switch">
+          <button id="modeTrigger" class="mode-btn active">🎯 Gatillo</button>
+          <button id="modeContinuous" class="mode-btn">🔄 Continuo</button>
+        </div>
+
+        <div class="qty-box" title="Multiplicador de cantidad">
+          <button id="qtyMinus" class="qty-btn">−</button>
+          <span id="qtyVal" class="qty-val">x1</span>
+          <button id="qtyPlus" class="qty-btn">+</button>
+        </div>
+
+        <button id="btnManual" class="small-btn" title="Escribir código manualmente">⌨️</button>
+      </div>
+
+      <button id="btnTrigger" class="trigger-btn">
+        <span>🔫</span>
+        <span id="triggerLabel">DISPARAR ESCÁNER</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal PIN -->
+  <div id="pinModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>🔒 Vincular con tu PC</h3>
+      <p>Ingresa el PIN de 6 dígitos que aparece debajo del código QR en la pantalla de tu PC:</p>
+      <input id="pinInput" type="text" maxlength="32" placeholder="Ej. 123456" style="text-align:center;letter-spacing:0.15em;font-weight:700;" />
+      <div class="modal-actions">
+        <button id="btnSavePin" class="btn-modal primary" style="width:100%;">Conectar Pistola</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Código Manual -->
+  <div id="manualModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>⌨️ Enviar Código Manual</h3>
+      <p>Si una etiqueta está rota o ilegible, escribe el código para enviarlo directo al cursor de tu PC:</p>
+      <input id="manualInput" type="text" placeholder="Escribe o pega el código..." />
+      <div class="modal-actions">
+        <button id="btnCancelManual" class="btn-modal">Cancelar</button>
+        <button id="btnSendManual" class="btn-modal primary">Enviar a PC</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/vendor/barcode-detector.js"></script>
+  <script>
+    const SUPPORTED_FORMATS = [
+      'ean_13', 'ean_8', 'upc_a', 'upc_e',
+      'code_128', 'code_39', 'code_93', 'itf', 'codabar',
+      'qr_code', 'data_matrix', 'pdf417', 'aztec'
+    ];
+
+    // CRÍTICO: Limpiar cualquier ID de lente secundario guardado por versiones previas que haya bloqueado el foco
+    localStorage.removeItem('scanner_camera_id');
+    localStorage.removeItem('scanner_res_tier');
+    localStorage.removeItem('scanner_res_v2');
+    localStorage.removeItem('scanner_res_v3');
+    localStorage.removeItem('scanner_zoom_v2');
+    localStorage.removeItem('scanner_zoom_v3');
+
+    if (window.BarcodeDetectionAPI && BarcodeDetectionAPI.prepareZXingModule) {
+      BarcodeDetectionAPI.prepareZXingModule({
+        overrides: { locateFile: (path) => `/static/vendor/${path}` },
+        fireImmediately: false,
+      });
+    }
+
+    const urlParams = new URLSearchParams(location.search);
+    let pin = urlParams.get('pin') || localStorage.getItem('scanner_pin') || '';
+    if (urlParams.get('pin')) localStorage.setItem('scanner_pin', pin);
+    if (pin) {
+      document.getElementById('manifestLink').href = `/manifest.json?pin=${encodeURIComponent(pin)}`;
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    let ws = null;
+    let soundEnabled = localStorage.getItem('scanner_sound') !== '0';
+    let scanMode = 'trigger';
+    let isArmed = false;
+    let continuousPaused = false;
+    let cameraSleeping = false;
+    let idleSleepTimer = null;
+    const IDLE_SLEEP_MS = 45000; // Apaga el sensor tras 45s sin uso para evitar calentamiento
+
+    let armTimeout = null;
+    let scanTimer = null;
+    let detectBusy = false;
+    let scanPassCount = 0;
+
+    let qty = 1;
+    let lastSentItem = null;
+    let lastContinuousCode = '';
+    let lastContinuousTime = 0;
+
+    let videoStream = null;
+    let videoTrack = null;
+    let trackCaps = {};
+    let rearCameras = [];
+    let currentCamIdx = -1;
+    let activeOverrideDeviceId = '';
+    let torchOn = false;
+
+    let detector = null;
+    let usingWasm = false;
+
+    // Canvas exacto al de la versión 1 (que escaneó 20 códigos al instante), sin filtros CSS
+    const roiCanvas = document.createElement('canvas');
+    const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
+
+    const els = {
+      connPill: document.getElementById('connPill'),
+      connText: document.getElementById('connText'),
+      btnInstall: document.getElementById('btnInstall'),
+      btnSleep: document.getElementById('btnSleep'),
+      btnSound: document.getElementById('btnSound'),
+      btnTorch: document.getElementById('btnTorch'),
+      fileInput: document.getElementById('fileInput'),
+      viewport: document.getElementById('viewport'),
+      cam: document.getElementById('cam'),
+      focusRing: document.getElementById('focusRing'),
+      engineBadge: document.getElementById('engineBadge'),
+      btnSwitchLens: document.getElementById('btnSwitchLens'),
+      reticle: document.getElementById('reticle'),
+      aimHint: document.getElementById('aimHint'),
+      zoomBar: document.getElementById('zoomBar'),
+      sleepOverlay: document.getElementById('sleepOverlay'),
+      camFallback: document.getElementById('camFallback'),
+      camErrorMsg: document.getElementById('camErrorMsg'),
+      btnRetryCam: document.getElementById('btnRetryCam'),
+      lastCode: document.getElementById('lastCode'),
+      lastMeta: document.getElementById('lastMeta'),
+      btnResend: document.getElementById('btnResend'),
+      modeTrigger: document.getElementById('modeTrigger'),
+      modeContinuous: document.getElementById('modeContinuous'),
+      qtyMinus: document.getElementById('qtyMinus'),
+      qtyPlus: document.getElementById('qtyPlus'),
+      qtyVal: document.getElementById('qtyVal'),
+      btnManual: document.getElementById('btnManual'),
+      btnTrigger: document.getElementById('btnTrigger'),
+      triggerLabel: document.getElementById('triggerLabel'),
+      pinModal: document.getElementById('pinModal'),
+      pinInput: document.getElementById('pinInput'),
+      btnSavePin: document.getElementById('btnSavePin'),
+      manualModal: document.getElementById('manualModal'),
+      manualInput: document.getElementById('manualInput'),
+      btnCancelManual: document.getElementById('btnCancelManual'),
+      btnSendManual: document.getElementById('btnSendManual'),
+    };
+
+    // --- Audio Beep ---
+    let audioCtx = null;
+    function unlockAudio() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) audioCtx = new Ctx();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playLaserBeep(ok = true) {
+      if (navigator.vibrate) navigator.vibrate(ok ? [45] : [60, 50, 60]);
+      if (!soundEnabled) return;
+      try {
+        unlockAudio();
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = ok ? 'square' : 'sawtooth';
+        osc.frequency.setValueAtTime(ok ? 2550 : 420, now);
+        gain.gain.setValueAtTime(0.13, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (ok ? 0.085 : 0.22));
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + (ok ? 0.09 : 0.23));
+      } catch (_) {}
+    }
+
+    els.btnSound.classList.toggle('active', soundEnabled);
+    els.btnSound.textContent = soundEnabled ? '🔊' : '🔇';
+    els.btnSound.addEventListener('click', () => {
+      unlockAudio();
+      soundEnabled = !soundEnabled;
+      localStorage.setItem('scanner_sound', soundEnabled ? '1' : '0');
+      els.btnSound.classList.toggle('active', soundEnabled);
+      els.btnSound.textContent = soundEnabled ? '🔊' : '🔇';
+      if (soundEnabled) playLaserBeep(true);
+    });
+
+    // --- Instalación PWA ---
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      els.btnInstall.style.display = 'grid';
+    });
+
+    els.btnInstall.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      els.btnInstall.style.display = 'none';
+    });
+
+    // --- Motor Decodificador (Usa solo Nativo GPU en Android para NO gastar CPU ni calentar con WASM) ---
+    async function initDetector(forceWasm = false) {
+      if (!forceWasm && 'BarcodeDetector' in window) {
+        try {
+          const nativeFormats = await window.BarcodeDetector.getSupportedFormats();
+          if (['ean_13', 'code_128', 'qr_code'].every(f => nativeFormats.includes(f))) {
+            const usable = SUPPORTED_FORMATS.filter(f => nativeFormats.includes(f));
+            detector = new window.BarcodeDetector({ formats: usable });
+            usingWasm = false;
+            els.engineBadge.textContent = '⚡ Nativo GPU';
+            return;
+          }
+        } catch (_) {}
+      }
+
+      if (window.BarcodeDetectionAPI && BarcodeDetectionAPI.BarcodeDetector) {
+        await BarcodeDetectionAPI.prepareZXingModule({
+          overrides: { locateFile: (path) => `/static/vendor/${path}` },
+          fireImmediately: true,
+        });
+        detector = new BarcodeDetectionAPI.BarcodeDetector({ formats: SUPPORTED_FORMATS });
+        usingWasm = true;
+        els.engineBadge.textContent = '🧩 ZXing WASM';
+      }
+    }
+
+    els.engineBadge.addEventListener('click', async () => {
+      els.engineBadge.textContent = 'Cambiando...';
+      await initDetector(!usingWasm);
+    });
+
+    // --- Gestión Térmica / Modo Frío (Apaga cámara tras 45s de inactividad) ---
+    function resetIdleSleepTimer() {
+      clearTimeout(idleSleepTimer);
+      if (cameraSleeping) return;
+      if (scanMode === 'continuous' && !continuousPaused) return;
+      idleSleepTimer = setTimeout(() => {
+        if (!isArmed && !(scanMode === 'continuous' && !continuousPaused)) {
+          sleepCamera();
+        }
+      }, IDLE_SLEEP_MS);
+    }
+
+    function sleepCamera() {
+      if (cameraSleeping) return;
+      cameraSleeping = true;
+      setArmedState(false);
+      clearTimeout(idleSleepTimer);
+      torchOn = false;
+      els.btnTorch.classList.remove('torch-on');
+      if (videoStream) {
+        videoStream.getTracks().forEach(t => t.stop());
+        videoStream = null;
+        videoTrack = null;
+      }
+      els.cam.srcObject = null;
+      els.sleepOverlay.classList.add('open');
+      els.btnSleep.classList.add('sleep-on');
+    }
+
+    async function wakeCamera() {
+      if (!cameraSleeping && videoStream) return;
+      cameraSleeping = false;
+      els.sleepOverlay.classList.remove('open');
+      els.btnSleep.classList.remove('sleep-on');
+      await startCamera(activeOverrideDeviceId);
+      resetIdleSleepTimer();
+    }
+
+    els.btnSleep.addEventListener('click', async () => {
+      if (cameraSleeping) {
+        await wakeCamera();
+      } else {
+        sleepCamera();
+      }
+    });
+
+    // --- Inicio Limpio de Cámara (Exactamente como la Versión 1 que leyó 20 códigos, a 24fps frescos) ---
+    async function startCamera(deviceIdOverride = '') {
+      els.camFallback.style.display = 'none';
+      els.sleepOverlay.classList.remove('open');
+      els.btnSleep.classList.remove('sleep-on');
+      cameraSleeping = false;
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        els.camFallback.style.display = 'flex';
+        els.camErrorMsg.textContent = 'El navegador requiere HTTPS en Chrome o Safari para usar la cámara.';
+        return;
+      }
+
+      try {
+        if (videoStream) {
+          videoStream.getTracks().forEach(t => t.stop());
+          videoStream = null;
+        }
+
+        const videoConstraints = deviceIdOverride
+          ? {
+              deviceId: { exact: deviceIdOverride },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              frameRate: { ideal: 24, max: 30 },
+            }
+          : {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              frameRate: { ideal: 24, max: 30 },
+            };
+
+        videoStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: videoConstraints,
+        });
+
+        els.cam.srcObject = videoStream;
+        await els.cam.play();
+
+        videoTrack = videoStream.getVideoTracks()[0];
+        setupTrackCapabilities(videoTrack);
+        discoverRearLenses(videoTrack);
+        resetIdleSleepTimer();
+      } catch (err) {
+        if (deviceIdOverride) {
+          activeOverrideDeviceId = '';
+          return startCamera('');
+        }
+        els.camFallback.style.display = 'flex';
+        els.camErrorMsg.textContent = `No se pudo abrir la cámara (${err.name || 'Error'}). Acepta el permiso o usa 📷 arriba.`;
+      }
+    }
+
+    async function discoverRearLenses(track) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const videos = all.filter(d => d.kind === 'videoinput');
+        const nonFront = videos.filter(d => !/(front|frontal|delantera|hacia adelante|user|selfie|facetime)/i.test(d.label || ''));
+        rearCameras = nonFront.length > 0 ? nonFront : videos;
+
+        const curId = (track && track.getSettings && track.getSettings().deviceId) || '';
+        const idx = rearCameras.findIndex(c => c.deviceId === curId);
+        if (idx >= 0) currentCamIdx = idx;
+
+        if (rearCameras.length > 1) {
+          els.btnSwitchLens.style.display = 'inline-flex';
+          els.btnSwitchLens.textContent = `🔄 Lente ${(currentCamIdx >= 0 ? currentCamIdx : 0) + 1}/${rearCameras.length}`;
+        } else {
+          els.btnSwitchLens.style.display = 'none';
+        }
+      } catch (_) {}
+    }
+
+    els.btnSwitchLens.addEventListener('click', async () => {
+      if (rearCameras.length < 2) return;
+      currentCamIdx = ((currentCamIdx >= 0 ? currentCamIdx : 0) + 1) % rearCameras.length;
+      activeOverrideDeviceId = rearCameras[currentCamIdx].deviceId;
+      torchOn = false;
+      els.btnTorch.classList.remove('torch-on');
+      await startCamera(activeOverrideDeviceId);
+    });
+
+    function setupTrackCapabilities(track) {
+      if (!track || typeof track.getCapabilities !== 'function') return;
+      trackCaps = track.getCapabilities() || {};
+
+      // Solo enfoque continuo limpio (igual que Versión 1)
+      if (Array.isArray(trackCaps.focusMode) && trackCaps.focusMode.includes('continuous')) {
+        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      }
+
+      els.btnTorch.style.display = trackCaps.torch ? 'grid' : 'none';
+
+      // Botones de Zoom opcionales (inicia en 1x limpio sin forzar cambios al arrancar)
+      if (trackCaps.zoom && trackCaps.zoom.max > 1.2) {
+        const minZ = trackCaps.zoom.min || 1;
+        const maxZ = trackCaps.zoom.max;
+        const presets = [1, 1.5, 2, 3].filter(z => z >= minZ && z <= maxZ);
+        if (presets.length > 1) {
+          els.zoomBar.style.display = 'flex';
+          els.zoomBar.innerHTML = presets.map((z, idx) =>
+            `<button class="zoom-btn ${idx === 0 ? 'active' : ''}" data-zoom="${z}">${z}x</button>`
+          ).join('');
+
+          els.zoomBar.querySelectorAll('.zoom-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              resetIdleSleepTimer();
+              const zVal = parseFloat(btn.dataset.zoom);
+              track.applyConstraints({ advanced: [{ zoom: zVal }] }).catch(() => {});
+              els.zoomBar.querySelectorAll('.zoom-btn').forEach(b => b.classList.remove('active'));
+              btn.classList.add('active');
+            });
+          });
+        } else {
+          els.zoomBar.style.display = 'none';
+        }
+      } else {
+        els.zoomBar.style.display = 'none';
+      }
+    }
+
+    // Tap-to-Focus suave al tocar la imagen
+    els.viewport.addEventListener('click', async (e) => {
+      if (e.target.closest('button, input, .zoom-bar, .sleep-overlay')) return;
+      resetIdleSleepTimer();
+      const rect = els.viewport.getBoundingClientRect();
+      els.focusRing.classList.remove('show');
+      els.focusRing.style.left = `${e.clientX - rect.left}px`;
+      els.focusRing.style.top = `${e.clientY - rect.top}px`;
+      void els.focusRing.offsetWidth;
+      els.focusRing.classList.add('show');
+
+      if (!videoTrack || !trackCaps.focusMode) return;
+      const modes = trackCaps.focusMode;
+      if (modes.includes('single-shot') && modes.includes('continuous')) {
+        await videoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
+        setTimeout(() => {
+          if (videoTrack) {
+            videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }
+        }, 380);
+      }
+    });
+
+    els.btnTorch.addEventListener('click', async () => {
+      resetIdleSleepTimer();
+      if (!videoTrack) return;
+      torchOn = !torchOn;
+      try {
+        await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+        els.btnTorch.classList.toggle('torch-on', torchOn);
+      } catch (_) {
+        torchOn = false;
+      }
+    });
+
+    els.btnRetryCam.addEventListener('click', () => startCamera(activeOverrideDeviceId));
+
+    // --- Conexión WebSocket ---
+    function setConnUI(state, text) {
+      els.connPill.className = 'conn-pill ' + (state === 'ok' ? 'ok' : state === 'err' ? 'err' : '');
+      els.connText.textContent = text;
+    }
+
+    function connectWS() {
+      if (!pin) {
+        setConnUI('err', 'Falta PIN');
+        els.pinModal.classList.add('open');
+        return;
+      }
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      setConnUI('', 'Conectando...');
+      ws = new WebSocket(`${proto}//${location.host}/ws?role=phone&pin=${encodeURIComponent(pin)}`);
+
+      ws.onopen = () => setConnUI('ok', 'PC Conectada');
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'auth_error') {
+            setConnUI('err', 'PIN incorrecto');
+            localStorage.removeItem('scanner_pin');
+            pin = '';
+            els.pinModal.classList.add('open');
+          } else if (msg.type === 'scan_ack' && msg.ok && msg.entry) {
+            const typedTxt = msg.entry.typed ? '✓ Escrito en PC' : '⏸ Recibido (Teclado pausado)';
+            els.lastMeta.textContent = `${msg.entry.format} · ${typedTxt} (${msg.entry.time_short})`;
+            els.lastMeta.style.color = msg.entry.typed ? '#34d399' : '#fbbf24';
+          }
+        } catch (_) {}
+      };
+      ws.onclose = () => {
+        if (pin) {
+          setConnUI('err', 'Reconectando...');
+          setTimeout(connectWS, 1500);
+        }
+      };
+    }
+
+    els.btnSavePin.addEventListener('click', () => {
+      const val = els.pinInput.value.trim();
+      if (val.length >= 4) {
+        pin = val;
+        localStorage.setItem('scanner_pin', pin);
+        document.getElementById('manifestLink').href = `/manifest.json?pin=${encodeURIComponent(pin)}`;
+        els.pinModal.classList.remove('open');
+        connectWS();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        // Apagar cámara de inmediato si bloquea la pantalla o cambia de app (0 calor en segundo plano)
+        sleepCamera();
+      } else if (document.visibilityState === 'visible') {
+        connectWS();
+      }
+    });
+
+    // --- Envío de Código Escaneado ---
+    async function dispatchBarcode(code, format = 'BARCODE', customQty = null) {
+      resetIdleSleepTimer();
+      const sendQty = customQty || qty;
+      lastSentItem = { code, format, qty: sendQty };
+
+      playLaserBeep(true);
+      els.reticle.classList.remove('armed');
+      els.reticle.classList.add('hit');
+      setTimeout(() => els.reticle.classList.remove('hit'), 300);
+
+      els.lastCode.textContent = sendQty > 1 ? `${code} (x${sendQty})` : code;
+      els.lastCode.style.color = '#f8fafc';
+      els.lastCode.style.fontWeight = '700';
+      els.lastMeta.textContent = `${format.toUpperCase()} · Enviando a PC...`;
+      els.lastMeta.style.color = '#94a3b8';
+      els.btnResend.style.display = 'inline-block';
+
+      if (!customQty && qty > 1) {
+        qty = 1;
+        els.qtyVal.textContent = 'x1';
+      }
+
+      const payload = {
+        type: 'scan',
+        req_id: Date.now(),
+        code,
+        format,
+        qty: sendQty,
+        pin,
+      };
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      } else {
+        connectWS();
+        try {
+          const res = await fetch('/api/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (data.ok && data.entry) {
+            els.lastMeta.textContent = `${data.entry.format} · ✓ Escrito en PC`;
+            els.lastMeta.style.color = '#34d399';
+          }
+        } catch (_) {
+          playLaserBeep(false);
+          els.lastMeta.textContent = '⚠️ Sin conexión Wi-Fi con la PC';
+          els.lastMeta.style.color = '#f87171';
+        }
+      }
+    }
+
+    els.btnResend.addEventListener('click', () => {
+      if (lastSentItem) dispatchBarcode(lastSentItem.code, lastSentItem.format, 1);
+    });
+
+    // --- Escaneo Bajo Demanda (0% CPU cuando NO está disparando; 11 FPS frescos mientras apunta) ---
+    function shouldKeepScanning() {
+      if (cameraSleeping) return false;
+      if (scanMode === 'trigger') return isArmed;
+      return !continuousPaused;
+    }
+
+    function scheduleNextScan() {
+      clearTimeout(scanTimer);
+      if (!shouldKeepScanning()) return;
+      scanTimer = setTimeout(runSingleScanStep, 90);
+    }
+
+    async function runSingleScanStep() {
+      if (!shouldKeepScanning()) return;
+      if (!detector || els.cam.readyState < 2 || els.cam.videoWidth === 0 || detectBusy) {
+        scheduleNextScan();
+        return;
+      }
+
+      detectBusy = true;
+      scanPassCount += 1;
+      try {
+        const vw = els.cam.videoWidth;
+        const vh = els.cam.videoHeight;
+
+        // Misma captura probada de Versión 1 (sin filtros CSS), ampliando a cuadro completo cada 4 pasadas
+        const widePass = (scanPassCount % 4 === 0);
+        const cropW = Math.floor(vw * (widePass ? 0.98 : 0.86));
+        const cropH = Math.floor(vh * (widePass ? 0.80 : 0.56));
+        const cropX = Math.floor((vw - cropW) / 2);
+        const cropY = Math.floor((vh - cropH) / 2);
+
+        const maxTargetW = 1150;
+        const scale = cropW > maxTargetW ? maxTargetW / cropW : 1;
+        const outW = Math.floor(cropW * scale);
+        const outH = Math.floor(cropH * scale);
+
+        if (roiCanvas.width !== outW || roiCanvas.height !== outH) {
+          roiCanvas.width = outW;
+          roiCanvas.height = outH;
+        }
+
+        roiCtx.drawImage(els.cam, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+
+        let results = [];
+        try {
+          results = await detector.detect(roiCanvas);
+        } catch (_) {
+          if (!usingWasm) {
+            await initDetector(true);
+            if (detector) results = await detector.detect(roiCanvas);
+          }
+        }
+
+        const valid = (results || []).filter(r => r && r.rawValue && r.rawValue.trim().length > 0);
+        if (valid.length > 0) {
+          const cxTarget = outW / 2;
+          const cyTarget = outH / 2;
+          valid.sort((a, b) => {
+            const ax = (a.boundingBox?.x || 0) + (a.boundingBox?.width || 0) / 2;
+            const ay = (a.boundingBox?.y || 0) + (a.boundingBox?.height || 0) / 2;
+            const bx = (b.boundingBox?.x || 0) + (b.boundingBox?.width || 0) / 2;
+            const by = (b.boundingBox?.y || 0) + (b.boundingBox?.height || 0) / 2;
+            return Math.hypot(ax - cxTarget, ay - cyTarget) - Math.hypot(bx - cxTarget, by - cyTarget);
+          });
+
+          const best = valid[0];
+          const val = best.rawValue.trim();
+          const fmt = best.format || 'barcode';
+
+          if (scanMode === 'trigger') {
+            setArmedState(false);
+            dispatchBarcode(val, fmt);
+            return;
+          } else {
+            const now = Date.now();
+            if (val !== lastContinuousCode || (now - lastContinuousTime) > 1600) {
+              lastContinuousCode = val;
+              lastContinuousTime = now;
+              dispatchBarcode(val, fmt);
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        detectBusy = false;
+      }
+
+      scheduleNextScan();
+    }
+
+    function setArmedState(armed) {
+      isArmed = armed;
+      clearTimeout(armTimeout);
+      clearTimeout(scanTimer);
+      els.reticle.classList.toggle('armed', armed);
+      els.btnTrigger.classList.toggle('armed', armed && scanMode === 'trigger');
+
+      if (scanMode === 'trigger') {
+        if (armed) {
+          els.triggerLabel.textContent = 'ESCANEANDO... (TOCA PARA CANCELAR)';
+          els.aimHint.textContent = 'Centra el código en la línea roja';
+          scheduleNextScan();
+          armTimeout = setTimeout(() => {
+            if (isArmed) setArmedState(false);
+          }, 7000);
+        } else {
+          els.triggerLabel.textContent = 'DISPARAR ESCÁNER';
+          els.aimHint.textContent = 'Pulsa el gatillo para escanear';
+        }
+      }
+    }
+
+    // Botón Gatillo: despierta la cámara si estaba en Modo Frío y dispara al instante
+    els.btnTrigger.addEventListener('click', async (e) => {
+      e.preventDefault();
+      unlockAudio();
+
+      if (cameraSleeping) {
+        els.triggerLabel.textContent = 'DESPERTANDO CÁMARA...';
+        await wakeCamera();
+        if (scanMode === 'trigger') {
+          setArmedState(true);
+        } else {
+          continuousPaused = false;
+          updateModeUI();
+        }
+        return;
+      }
+
+      resetIdleSleepTimer();
+
+      if (scanMode === 'continuous') {
+        continuousPaused = !continuousPaused;
+        updateModeUI();
+        return;
+      }
+
+      setArmedState(!isArmed);
+    });
+
+    function updateModeUI() {
+      els.modeTrigger.classList.toggle('active', scanMode === 'trigger');
+      els.modeContinuous.classList.toggle('active', scanMode === 'continuous');
+
+      if (scanMode === 'trigger') {
+        els.btnTrigger.classList.remove('continuous-active');
+        setArmedState(false);
+        resetIdleSleepTimer();
+      } else {
+        setArmedState(false);
+        els.btnTrigger.classList.toggle('continuous-active', !continuousPaused);
+        els.reticle.classList.toggle('armed', !continuousPaused);
+        els.triggerLabel.textContent = continuousPaused ? '▶ REANUDAR CONTINUO' : '⏸ PAUSAR CONTINUO';
+        els.aimHint.textContent = continuousPaused
+          ? 'Escaneo continuo en pausa'
+          : 'Modo continuo activo';
+        if (!continuousPaused) {
+          clearTimeout(idleSleepTimer);
+          scheduleNextScan();
+        } else {
+          resetIdleSleepTimer();
+        }
+      }
+    }
+
+    els.modeTrigger.addEventListener('click', () => {
+      scanMode = 'trigger';
+      updateModeUI();
+    });
+
+    els.modeContinuous.addEventListener('click', async () => {
+      unlockAudio();
+      if (cameraSleeping) await wakeCamera();
+      scanMode = 'continuous';
+      continuousPaused = false;
+      updateModeUI();
+    });
+
+    els.qtyMinus.addEventListener('click', () => {
+      qty = Math.max(1, qty - 1);
+      els.qtyVal.textContent = `x${qty}`;
+    });
+
+    els.qtyPlus.addEventListener('click', () => {
+      qty = Math.min(99, qty + 1);
+      els.qtyVal.textContent = `x${qty}`;
+    });
+
+    els.btnManual.addEventListener('click', () => {
+      els.manualModal.classList.add('open');
+      setTimeout(() => els.manualInput.focus(), 80);
+    });
+
+    els.btnCancelManual.addEventListener('click', () => {
+      els.manualModal.classList.remove('open');
+    });
+
+    els.btnSendManual.addEventListener('click', () => {
+      const val = els.manualInput.value.trim();
+      if (val) {
+        dispatchBarcode(val, 'MANUAL');
+        els.manualInput.value = '';
+        els.manualModal.classList.remove('open');
+      }
+    });
+
+    els.manualInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') els.btnSendManual.click();
+    });
+
+    els.fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      unlockAudio();
+      if (!detector) await initDetector(false);
+      try {
+        let results = await detector.detect(file);
+        if ((!results || !results.length) && !usingWasm) {
+          await initDetector(true);
+          results = await detector.detect(file);
+        }
+        if (results && results.length > 0 && results[0].rawValue) {
+          dispatchBarcode(results[0].rawValue.trim(), results[0].format || 'FOTO');
+        } else {
+          playLaserBeep(false);
+          els.lastMeta.textContent = 'No se detectó ningún código en la foto';
+          els.lastMeta.style.color = '#fbbf24';
+        }
+      } catch (_) {
+        playLaserBeep(false);
+      } finally {
+        els.fileInput.value = '';
+      }
+    });
+
+    (async function boot() {
+      connectWS();
+      await initDetector(false);
+      await startCamera('');
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# Entorno virtual Python
+.venv/
+venv/
+ENV/
+
+# Certificados privados locales, PIN y configuración de nube del usuario (NUNCA subir a Git)
+certs/
+*.key
+*.crt
+*.pem
+.env
+
+# Caché de Python y SO
+__pycache__/
+*.py[cod]
+*$py.class
+.DS_Store
+Thumbs.db
