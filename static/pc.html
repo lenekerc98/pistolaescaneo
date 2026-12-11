@@ -514,6 +514,9 @@
           <div class="local-svc">
             <div id="localSvcText"></div>
             <div class="local-svc-actions">
+              <a id="btnDownloadReceptor" class="btn btn-sm btn-warn" style="display:none;text-decoration:none;"
+                 href="https://github.com/lenekerc98/pistolaescaneo/releases/latest/download/PistolaReceptor.exe"
+                 target="_blank" rel="noopener">⬇️ Descargar PistolaReceptor.exe</a>
               <button id="btnLocalConnect" class="btn btn-sm btn-primary" style="display:none;">🔗 Conectar a Excel</button>
               <button id="btnLocalDisconnect" class="btn btn-sm btn-danger" style="display:none;">⛔ Desconectar</button>
             </div>
@@ -782,9 +785,12 @@
       const showConnect = (v) => { els.btnLocalConnect.style.display = v ? 'inline-flex' : 'none'; };
       const showDisconnect = (v) => { els.btnLocalDisconnect.style.display = v ? 'inline-flex' : 'none'; };
 
+      const btnDl = document.getElementById('btnDownloadReceptor');
+      btnDl.style.display = localSvc ? 'none' : 'inline-flex';
+
       if (!localSvc) {
         els.localSvcBox.className = 'alert-box alert-warn';
-        els.localSvcText.innerHTML = '🖥️ <strong>Servicio receptor no detectado en esta PC.</strong> Abre <code>PistolaReceptor.exe</code> y esta sección se activará sola.';
+        els.localSvcText.innerHTML = '🖥️ <strong>Servicio receptor no detectado en esta PC.</strong> Descarga y abre <code>PistolaReceptor.exe</code> (déjalo abierto); esta sección se activará sola.<br/><span style="font-size:0.76rem;opacity:0.85;">Si Windows muestra "Windows protegió su PC": <strong>Más información → Ejecutar de todas formas</strong>.</span>';
         showConnect(false);
         showDisconnect(false);
         return;

@@ -14,9 +14,21 @@ Convierte tu teléfono (Android o iPhone) en una **pistola lectora de códigos d
    - **Instance Type:** `Free`
    - En **Environment Variables**, agrega:
      - `SCANNER_PIN` = elige una clave o PIN (por ejemplo `258012`)
-3. Una vez desplegado en Render (ej. `https://pistola-scanner.onrender.com`), en tu PC con Windows haz doble clic en **`Conectar_PC_a_Render.bat`**:
-   - La primera vez te pedirá pegar tu URL de Render y tu `SCANNER_PIN` (queda guardado para las siguientes veces).
-4. Escanea el código QR desde `https://tu-app.onrender.com` con tu teléfono y empieza a disparar.
+3. Una vez desplegado en Render (ej. `https://pistola-scanner.onrender.com`), en tu PC con Windows abre **`PistolaReceptor.exe`** (o `Conectar_PC_a_Render.bat`) y déjalo abierto:
+   - La primera vez te pedirá tu URL de Render y tu `SCANNER_PIN` (queda guardado).
+   - Queda como servicio local en `http://127.0.0.1:47800`; el panel web lo detecta solo.
+4. Abre `https://tu-app.onrender.com` en la PC: cada equipo recibe una **sala de 8 dígitos** (ej. `1234-5678`).
+   Pulsa **🔗 Conectar a Excel** y escanea el QR con tu teléfono.
+5. Desconectar: botón **⛔ Desconectar** (PC) o **✕** junto a cada teléfono/PC en el panel; en el teléfono, botón **⏻**.
+
+### Publicar el instalador `PistolaReceptor.exe`
+El panel ofrece el botón **⬇️ Descargar PistolaReceptor.exe**, que apunta a
+`https://github.com/lenekerc98/pistolaescaneo/releases/latest/download/PistolaReceptor.exe`.
+Para que funcione, crea un Release en GitHub (**Releases → Draft a new release**) y adjunta `PistolaReceptor.exe` con ese nombre exacto.
+
+> Windows SmartScreen puede mostrar "Windows protegió su PC" la primera vez (ejecutable sin firma comercial): **Más información → Ejecutar de todas formas**.
+
+Para recompilarlo: `.venv\Scripts\python.exe -m PyInstaller --onefile --console --name PistolaReceptor receptor_pc.py`
 
 ---
 
