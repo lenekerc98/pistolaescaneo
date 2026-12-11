@@ -127,6 +127,17 @@
       color: #7dd3fc;
     }
 
+    #btnDisconnect {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.45);
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    #btnDisconnect.reconnect {
+      color: var(--emerald-bright);
+      border-color: var(--emerald);
+      background: rgba(16, 185, 129, 0.15);
+    }
     .icon-btn.torch-on {
       background: rgba(245, 158, 11, 0.28);
       border-color: var(--amber);
@@ -580,6 +591,7 @@
 
       <div class="top-actions">
         <button id="btnInstall" class="icon-btn" title="Instalar como App" style="display:none;">📲</button>
+        <button id="btnDisconnect" class="icon-btn" title="Cerrar conexión con la PC">⏻</button>
         <button id="btnSleep" class="icon-btn" title="Modo Frío: Pausar cámara para no gastar batería ni calentar">❄️</button>
         <button id="btnSound" class="icon-btn active" title="Sonido Beep">🔊</button>
         <button id="btnTorch" class="icon-btn" title="Linterna" style="display:none;">🔦</button>
@@ -681,9 +693,9 @@
   <div id="pinModal" class="modal-backdrop">
     <div class="modal">
       <h3>🔒 Vincular con PC / Estación</h3>
-      <p>Ingresa el PIN y el nombre de la Estación/Sala (ej. <code>principal</code> o <code>caja1</code>):</p>
+      <p>Ingresa el PIN y la Sala de 8 dígitos que ves en el panel de la PC (ej. <code>1234-5678</code>):</p>
       <input id="pinInput" type="text" maxlength="32" placeholder="PIN (ej. 123456)" style="text-align:center;letter-spacing:0.12em;font-weight:700;" />
-      <input id="roomModalInput" type="text" maxlength="24" placeholder="Sala (ej. principal)" style="text-align:center;font-weight:700;font-size:0.95rem;" />
+      <input id="roomModalInput" type="text" inputmode="numeric" maxlength="24" placeholder="Sala (ej. 1234-5678)"style="text-align:center;font-weight:700;font-size:0.95rem;" />
       <div class="modal-actions">
         <button id="btnCancelPin" class="btn-modal" style="display:none;">Cancelar</button>
         <button id="btnSavePin" class="btn-modal primary" style="width:100%;">Conectar Pistola</button>
@@ -729,7 +741,15 @@
 
     const urlParams = new URLSearchParams(location.search);
     let pin = urlParams.get('pin') || localStorage.getItem('scanner_pin') || '';
-    let room = (urlParams.get('room') || localStorage.getItem('scanner_room') || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+    // Salas: código de 8 dígitos con formato 1234-5678 (misma regla que el servidor)
+    function normalizeRoom(raw) {
+      const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const digits = cleaned.replace(/-/g, '');
+      if (/^\d{8}$/.test(digits)) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+      return cleaned.slice(0, 24).toLowerCase() || 'principal';
+    }
+    let room = normalizeRoom(urlParams.get('room') || localStorage.getItem('scanner_room') || 'principal');
+    let manualDisconnect = false; // true = el usuario (o el panel) cerró la conexión: no reconectar solo
     let pinDisabled = false;
     if (urlParams.get('pin')) localStorage.setItem('scanner_pin', pin);
     if (urlParams.get('room')) localStorage.setItem('scanner_room', room);
@@ -785,6 +805,7 @@
       connPill: document.getElementById('connPill'),
       connText: document.getElementById('connText'),
       btnInstall: document.getElementById('btnInstall'),
+      btnDisconnect: document.getElementById('btnDisconnect'),
       btnSleep: document.getElementById('btnSleep'),
       btnSound: document.getElementById('btnSound'),
       btnTorch: document.getElementById('btnTorch'),
@@ -1127,7 +1148,47 @@
       els.connText.textContent = text;
     }
 
+    function updateDisconnectBtn() {
+      if (manualDisconnect) {
+        els.btnDisconnect.classList.add('reconnect');
+        els.btnDisconnect.textContent = '🔗';
+        els.btnDisconnect.title = 'Volver a conectar con la PC';
+      } else {
+        els.btnDisconnect.classList.remove('reconnect');
+        els.btnDisconnect.textContent = '⏻';
+        els.btnDisconnect.title = 'Cerrar conexión con la PC';
+      }
+    }
+
+    function closeConnection(reasonText) {
+      manualDisconnect = true;
+      if (ws) {
+        const old = ws;
+        ws = null;
+        old.onclose = null;
+        try { old.close(1000, 'Closed by user'); } catch (_) {}
+      }
+      setConnUI('err', reasonText || 'Desconectado');
+      els.lastMeta.textContent = 'Conexión cerrada. Toca 🔗 arriba para volver a conectar.';
+      els.lastMeta.style.color = '#fbbf24';
+      updateDisconnectBtn();
+      sleepCamera();
+    }
+
+    els.btnDisconnect.addEventListener('click', () => {
+      if (manualDisconnect) {
+        manualDisconnect = false;
+        updateDisconnectBtn();
+        els.lastMeta.textContent = 'Reconectando con la PC...';
+        els.lastMeta.style.color = '#94a3b8';
+        connectWS();
+      } else if (confirm('¿Cerrar la conexión de este teléfono con la PC?')) {
+        closeConnection('Desconectado');
+      }
+    });
+
     async function connectWS() {
+      if (manualDisconnect) return;
       if (!pin && !pinDisabled) {
         try {
           const stRes = await fetch(`/api/status?room=${encodeURIComponent(room)}`);
@@ -1163,6 +1224,8 @@
             els.roomModalInput.value = room;
             els.btnCancelPin.style.display = 'none';
             els.pinModal.classList.add('open');
+          } else if (msg.type === 'kicked') {
+            closeConnection('Desconectado por el panel');
           } else if (msg.type === 'scan_ack' && msg.ok && msg.entry) {
             const typedTxt = msg.entry.typed ? '✓ Escrito en PC' : `⚠️ ${msg.entry.error || 'Sin PC en esta sala'}`;
             els.lastMeta.textContent = `${msg.entry.format} · ${typedTxt} (${msg.entry.time_short})`;
@@ -1170,7 +1233,12 @@
           }
         } catch (_) {}
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
+        if (ev && ev.code === 4002) {
+          closeConnection('Desconectado por el panel');
+          return;
+        }
+        if (manualDisconnect) return;
         if (pin || pinDisabled) {
           setConnUI('err', 'Reconectando...');
           setTimeout(connectWS, 1500);
@@ -1191,7 +1259,7 @@
 
     els.btnSavePin.addEventListener('click', () => {
       const val = els.pinInput.value.trim();
-      const newRoom = (els.roomModalInput.value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+      const newRoom = normalizeRoom(els.roomModalInput.value);
       if (val.length >= 4 || pinDisabled) {
         if (val.length >= 4) {
           pin = val;
@@ -1201,6 +1269,8 @@
         localStorage.setItem('scanner_room', room);
         refreshManifestHref();
         els.pinModal.classList.remove('open');
+        manualDisconnect = false;
+        updateDisconnectBtn();
         if (ws) {
           const old = ws;
           ws = null;
@@ -1222,6 +1292,13 @@
 
     // --- Envío de Código Escaneado ---
     async function dispatchBarcode(code, format = 'BARCODE', customQty = null) {
+      if (manualDisconnect) {
+        playLaserBeep(false);
+        els.lastCode.textContent = code;
+        els.lastMeta.textContent = '⚠️ No enviado: conexión cerrada. Toca 🔗 arriba para reconectar.';
+        els.lastMeta.style.color = '#f87171';
+        return;
+      }
       resetIdleSleepTimer();
       const sendQty = customQty || qty;
       lastSentItem = { code, format, qty: sendQty };

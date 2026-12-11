@@ -386,7 +386,44 @@
       background: rgba(16, 185, 129, 0.12);
       border: 1px solid rgba(16, 185, 129, 0.35);
       color: #6ee7b7;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
+    .phone-chip.pc-chip {
+      background: rgba(59, 130, 246, 0.12);
+      border-color: rgba(59, 130, 246, 0.4);
+      color: #bfdbfe;
+    }
+    .chip-x {
+      border: none;
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border-radius: 999px;
+      width: 18px;
+      height: 18px;
+      line-height: 18px;
+      font-size: 0.7rem;
+      cursor: pointer;
+      padding: 0;
+    }
+    .chip-x:hover { background: #ef4444; color: #fff; }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+    .btn-danger:hover { background: #ef4444; color: #fff; }
+
+    .local-svc {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .local-svc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
     /* Modal PIN para modo Render Nube */
     .auth-overlay {
@@ -463,7 +500,7 @@
         <div class="pin-row" style="gap:8px;flex-wrap:wrap;">
           <div style="flex:1;min-width:130px;">
             <div style="font-size:0.72rem;color:var(--muted);margin-bottom:3px;">ESTACIÓN / SALA (MULTI-EQUIPO)</div>
-            <input id="roomInput" type="text" maxlength="24" placeholder="ej. caja1" style="width:100%;padding:6px 9px;border-radius:7px;background:#0b111e;border:1px solid var(--border);color:#f8fafc;font-family:Consolas,monospace;font-weight:700;" />
+            <input id="roomInput" type="text" maxlength="24" placeholder="ej. 1234-5678"style="width:100%;padding:6px 9px;border-radius:7px;background:#0b111e;border:1px solid var(--border);color:#f8fafc;font-family:Consolas,monospace;font-weight:700;" />
           </div>
           <div style="display:flex;gap:6px;align-self:flex-end;">
             <button id="btnApplyRoom" class="btn btn-sm btn-primary" title="Cambiar a esta sala">Entrar</button>
@@ -472,6 +509,16 @@
         </div>
 
         <div id="cloudAgentBanner" class="alert-box alert-info" style="display:none;"></div>
+
+        <div id="localSvcBox" class="alert-box alert-warn" style="display:none;">
+          <div class="local-svc">
+            <div id="localSvcText"></div>
+            <div class="local-svc-actions">
+              <button id="btnLocalConnect" class="btn btn-sm btn-primary" style="display:none;">🔗 Conectar a Excel</button>
+              <button id="btnLocalDisconnect" class="btn btn-sm btn-danger" style="display:none;">⛔ Desconectar</button>
+            </div>
+          </div>
+        </div>
 
         <div id="firewallBanner" class="alert-box alert-warn" style="display:none;">
           <div id="firewallText"></div>
@@ -502,6 +549,7 @@
         </ol>
 
         <div id="connectedPhonesList" class="phones-chips"></div>
+        <div id="connectedAgentsList" class="phones-chips"></div>
       </div>
 
       <div class="right-stack">
@@ -613,11 +661,30 @@
     const urlParams = new URLSearchParams(location.search);
     const isLikelyLocal = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
     let adminPin = urlParams.get('pin') || localStorage.getItem('pc_admin_pin') || '';
-    let savedRoom = localStorage.getItem('pc_room') || '';
-    if (!urlParams.get('room') && !savedRoom && !isLikelyLocal) {
-      savedRoom = `sala-${Math.floor(1000 + Math.random() * 9000)}`;
+    // Salas: código de 8 dígitos con formato 1234-5678 (misma regla que el servidor)
+    function normalizeRoom(raw) {
+      const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const digits = cleaned.replace(/-/g, '');
+      if (/^\d{8}$/.test(digits)) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+      return cleaned.slice(0, 24).toLowerCase() || 'principal';
     }
-    let currentRoom = (urlParams.get('room') || savedRoom || 'principal').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
+    function generateRoomCode() {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      const n = String(buf[0] % 100000000).padStart(8, '0');
+      return `${n.slice(0, 4)}-${n.slice(4)}`;
+    }
+
+    const LOCAL_SVC = 'http://127.0.0.1:47800';
+    let localSvc = null; // estado del receptor local (PistolaReceptor) o null si no se detecta
+
+    let savedRoom = localStorage.getItem('pc_room') || '';
+    // Migrar salas antiguas tipo "sala-1234" / "equipo-1234" al nuevo formato de 8 dígitos
+    if (/^(sala|equipo)-\d{4}$/.test(savedRoom)) savedRoom = '';
+    if (!urlParams.get('room') && !savedRoom && !isLikelyLocal) {
+      savedRoom = generateRoomCode();
+    }
+    let currentRoom = normalizeRoom(urlParams.get('room') || savedRoom || 'principal');
     let isCloudMode = false;
     let wsInstance = null;
     let historyItems = [];
@@ -658,6 +725,11 @@
       adminPinInput: document.getElementById('adminPinInput'),
       authErrorMsg: document.getElementById('authErrorMsg'),
       btnUnlockAdmin: document.getElementById('btnUnlockAdmin'),
+      connectedAgentsList: document.getElementById('connectedAgentsList'),
+      localSvcBox: document.getElementById('localSvcBox'),
+      localSvcText: document.getElementById('localSvcText'),
+      btnLocalConnect: document.getElementById('btnLocalConnect'),
+      btnLocalDisconnect: document.getElementById('btnLocalDisconnect'),
     };
 
     function authHeaders(extra = {}) {
@@ -666,12 +738,19 @@
       return h;
     }
 
+    let lastAgents = [];
     function renderCloudAgents(agents) {
+      lastAgents = agents || [];
       if (!isCloudMode) {
         els.agentStatusPill.style.display = 'none';
         els.cloudAgentBanner.style.display = 'none';
+        els.connectedAgentsList.innerHTML = '';
         return;
       }
+      els.connectedAgentsList.innerHTML = lastAgents
+        .map(a => `<span class="phone-chip pc-chip">💻 ${escapeHtml(a.host)} · ${escapeHtml(a.connected_at)}
+          <button class="chip-x" title="Desconectar esta PC" data-kind="agent" data-id="${escapeHtml(a.id)}">✕</button></span>`)
+        .join('');
       els.agentStatusPill.style.display = 'inline-flex';
       const list = agents || [];
       if (list.length > 0) {
@@ -688,9 +767,121 @@
         els.agentStatusText.textContent = `💻 Sin PC en sala '${currentRoom}'`;
         els.cloudAgentBanner.className = 'alert-box alert-info';
         els.cloudAgentBanner.style.display = 'block';
-        els.cloudAgentBanner.innerHTML = `☁️ <strong>Sala '${escapeHtml(currentRoom)}' lista.</strong> En tu PC ejecuta <code>Conectar_PC_a_Render.bat --room ${escapeHtml(currentRoom)}</code> para recibir escaneos solo en esta estación.`;
+        els.cloudAgentBanner.innerHTML = `☁️ <strong>Sala '${escapeHtml(currentRoom)}' lista.</strong> Abre <code>PistolaReceptor.exe</code> en tu PC y pulsa <strong>Conectar a Excel</strong>, o ejecuta <code>Conectar_PC_a_Render.bat --room ${escapeHtml(currentRoom)}</code>.`;
+      }
+      renderLocalSvc();
+    }
+
+    // --- Receptor local (servicio en esta PC) ---
+    function renderLocalSvc() {
+      if (!isCloudMode) {
+        els.localSvcBox.style.display = 'none';
+        return;
+      }
+      els.localSvcBox.style.display = 'block';
+      const showConnect = (v) => { els.btnLocalConnect.style.display = v ? 'inline-flex' : 'none'; };
+      const showDisconnect = (v) => { els.btnLocalDisconnect.style.display = v ? 'inline-flex' : 'none'; };
+
+      if (!localSvc) {
+        els.localSvcBox.className = 'alert-box alert-warn';
+        els.localSvcText.innerHTML = '🖥️ <strong>Servicio receptor no detectado en esta PC.</strong> Abre <code>PistolaReceptor.exe</code> y esta sección se activará sola.';
+        showConnect(false);
+        showDisconnect(false);
+        return;
+      }
+
+      const host = escapeHtml(localSvc.host || 'esta PC');
+      const svcRoom = localSvc.room || '';
+      const sameRoom = svcRoom === currentRoom;
+
+      if (localSvc.status === 'connected' && sameRoom) {
+        els.localSvcBox.className = 'alert-box alert-ok';
+        els.localSvcText.innerHTML = `🟢 <strong>${host} conectado a Excel</strong> en sala <code>${escapeHtml(svcRoom)}</code>. Los escaneos se escriben donde esté el cursor.`;
+        showConnect(false);
+        showDisconnect(true);
+      } else if (localSvc.status === 'connecting' && sameRoom) {
+        els.localSvcBox.className = 'alert-box alert-info';
+        els.localSvcText.innerHTML = `⏳ <strong>${host}:</strong> conectando a sala <code>${escapeHtml(svcRoom)}</code>...`;
+        showConnect(false);
+        showDisconnect(true);
+      } else if ((localSvc.status === 'connected' || localSvc.status === 'connecting') && svcRoom) {
+        els.localSvcBox.className = 'alert-box alert-warn';
+        els.localSvcText.innerHTML = `🖥️ <strong>Servicio activo en ${host}</strong>, pero conectado a otra sala (<code>${escapeHtml(svcRoom)}</code>).`;
+        els.btnLocalConnect.textContent = `🔗 Cambiar a ${currentRoom}`;
+        showConnect(true);
+        showDisconnect(true);
+      } else {
+        els.localSvcBox.className = 'alert-box alert-info';
+        const extra = localSvc.status === 'error' ? ` <span style="color:#fca5a5;">(${escapeHtml(localSvc.message)})</span>` : '';
+        els.localSvcText.innerHTML = `🖥️ <strong>Servicio receptor activo en ${host}</strong> — sin conexión a Excel.${extra}`;
+        els.btnLocalConnect.textContent = '🔗 Conectar a Excel';
+        showConnect(true);
+        showDisconnect(false);
       }
     }
+
+    async function pollLocalSvc() {
+      if (!isCloudMode) return;
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 1500);
+        const res = await fetch(`${LOCAL_SVC}/status`, { signal: ctrl.signal, cache: 'no-store' });
+        clearTimeout(t);
+        localSvc = res.ok ? await res.json() : null;
+      } catch (_) {
+        localSvc = null;
+      }
+      renderLocalSvc();
+    }
+
+    async function localSvcCommand(path, body) {
+      try {
+        const res = await fetch(`${LOCAL_SVC}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body || {}),
+        });
+        localSvc = await res.json();
+      } catch (_) {
+        localSvc = null;
+      }
+      renderLocalSvc();
+    }
+
+    els.btnLocalConnect.addEventListener('click', async () => {
+      els.btnLocalConnect.disabled = true;
+      await localSvcCommand('/connect', { room: currentRoom, pin: adminPin || undefined });
+      els.btnLocalConnect.disabled = false;
+      setTimeout(pollLocalSvc, 1500);
+    });
+
+    els.btnLocalDisconnect.addEventListener('click', async () => {
+      els.btnLocalDisconnect.disabled = true;
+      await localSvcCommand('/disconnect');
+      els.btnLocalDisconnect.disabled = false;
+    });
+
+    setInterval(pollLocalSvc, 4000);
+
+    // --- Desconectar dispositivos (teléfonos / PCs) desde el panel ---
+    async function disconnectDevice(kind, id) {
+      const path = kind === 'agent' ? '/api/agent/disconnect' : '/api/phone/disconnect';
+      await fetch(path, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ room: currentRoom, id }),
+      });
+      if (kind === 'agent') setTimeout(pollLocalSvc, 500);
+    }
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip-x');
+      if (!btn) return;
+      const label = btn.dataset.kind === 'agent' ? 'esta PC' : 'este teléfono';
+      if (confirm(`¿Desconectar ${label} de la sala ${currentRoom}?`)) {
+        disconnectDevice(btn.dataset.kind, btn.dataset.id);
+      }
+    });
 
     function renderFirewall(fw) {
       if (!fw || isCloudMode) {
@@ -722,7 +913,8 @@
         els.phoneStatusText.textContent = 'Esperando teléfono...';
       }
       els.connectedPhonesList.innerHTML = (phones || [])
-        .map(p => `<span class="phone-chip">📱 ${escapeHtml(p.device)} · ${escapeHtml(p.connected_at)}</span>`)
+        .map(p => `<span class="phone-chip">📱 ${escapeHtml(p.device)} · ${escapeHtml(p.connected_at)}
+          <button class="chip-x" title="Desconectar este teléfono" data-kind="phone" data-id="${escapeHtml(p.id)}">✕</button></span>`)
         .join('');
     }
 
@@ -814,8 +1006,8 @@
           els.pinDisplay.closest('.pin-row').style.display = 'none';
         }
         els.stepsList.innerHTML = `
-          <li>Elige una <strong>Estación / Sala</strong> única para tu PC (ej. <code>caja1</code>, <code>bodega</code>) y escanea el QR con tu teléfono.</li>
-          <li>Abre <strong><code>Conectar_PC_a_Render.bat</code></strong> en tu Windows con esa misma sala para escribir en tu teclado sin cruzarte con otros equipos.</li>
+          <li>Cada PC usa su propia <strong>sala de 8 dígitos</strong> (ej. <code>1234-5678</code>). Escanea el QR con tu teléfono.</li>
+          <li>Abre <strong><code>PistolaReceptor.exe</code></strong> en tu Windows y pulsa <strong>🔗 Conectar a Excel</strong> aquí arriba.</li>
           <li><strong>Tip App (PWA):</strong> Toca <strong>"Instalar aplicación / Agregar a pantalla de inicio"</strong> en tu teléfono.</li>
         `;
       } else {
@@ -841,6 +1033,7 @@
       renderPhones(data.phones);
       renderCloudAgents(data.agents);
       renderFirewall(data.firewall);
+      pollLocalSvc();
       historyItems = data.history || [];
       renderHistory(false);
       reconnectWS();
@@ -848,8 +1041,7 @@
     }
 
     function switchRoom(newRoom) {
-      const clean = (newRoom || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'principal';
-      currentRoom = clean;
+      currentRoom = normalizeRoom(newRoom);
       localStorage.setItem('pc_room', currentRoom);
       loadStatus();
     }
@@ -859,8 +1051,7 @@
       if (e.key === 'Enter') switchRoom(els.roomInput.value);
     });
     els.btnNewRoom.addEventListener('click', () => {
-      const rnd = Math.floor(1000 + Math.random() * 9000);
-      switchRoom(`equipo-${rnd}`);
+      switchRoom(generateRoomCode());
     });
 
     els.btnUnlockAdmin.addEventListener('click', async () => {

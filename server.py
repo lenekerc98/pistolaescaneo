@@ -132,6 +132,9 @@ def _extract_pin(request: web.Request) -> str:
 
 def _normalize_room(raw: str | None) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (raw or "").strip())
+    digits = cleaned.replace("-", "")
+    if re.fullmatch(r"\d{8}", digits):
+        return f"{digits[:4]}-{digits[4:]}"
     return (cleaned[:24].lower()) or "principal"
 
 
@@ -802,6 +805,48 @@ async def handle_http_scan(request: web.Request) -> web.Response:
     return web.json_response(res)
 
 
+async def handle_disconnect_phone(request: web.Request) -> web.Response:
+    if not _is_authorized_admin(request):
+        raise web.HTTPForbidden(text="No autorizado")
+    state: ScannerAppState = request.app["state"]
+    body = await request.json() if request.can_read_body else {}
+    room = state.get_room(body.get("room") or request.query.get("room"))
+    target_id = str(body.get("id", "")).strip()
+    closed = 0
+    for ws, info in list(room.phone_sockets.items()):
+        if not target_id or info.get("id") == target_id:
+            try:
+                await ws.send_json({"type": "kicked", "message": "Desconectado desde el panel de Render"})
+                await ws.close(code=4002, message=b"Disconnected by admin")
+            except Exception:
+                pass
+            room.phone_sockets.pop(ws, None)
+            closed += 1
+    await state.broadcast_pcs(room, {"type": "phones", "phones": room.phones_list()})
+    return web.json_response({"ok": True, "disconnected": closed})
+
+
+async def handle_disconnect_agent(request: web.Request) -> web.Response:
+    if not _is_authorized_admin(request):
+        raise web.HTTPForbidden(text="No autorizado")
+    state: ScannerAppState = request.app["state"]
+    body = await request.json() if request.can_read_body else {}
+    room = state.get_room(body.get("room") or request.query.get("room"))
+    target_id = str(body.get("id", "")).strip()
+    closed = 0
+    for ws, info in list(room.agent_sockets.items()):
+        if not target_id or info.get("id") == target_id:
+            try:
+                await ws.send_json({"type": "agent_disconnect", "message": "Desconectado desde el panel de Render"})
+                await ws.close(code=4002, message=b"Disconnected by admin")
+            except Exception:
+                pass
+            room.agent_sockets.pop(ws, None)
+            closed += 1
+    await state.broadcast_pcs(room, {"type": "agents", "agents": room.agents_list()})
+    return web.json_response({"ok": True, "disconnected": closed})
+
+
 def _client_ip(request: web.Request) -> str:
     fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
     return fwd or request.remote or "Red"
@@ -873,6 +918,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
     if role == "pc_agent":
         host_name = request.query.get("host", "PC Windows")
         agent_info = {
+            "id": secrets.token_hex(4),
             "host": host_name,
             "ip": _client_ip(request),
             "room": room.room_id,
@@ -913,6 +959,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
     ua = request.headers.get("User-Agent", "")
     dev_name = request.query.get("device") or _friendly_device_name(ua, remote_ip)
     phone_info = {
+        "id": secrets.token_hex(4),
         "device": dev_name,
         "ip": remote_ip,
         "room": room.room_id,
@@ -990,6 +1037,8 @@ def create_app(
     app.router.add_post("/api/history/clear", handle_clear_history)
     app.router.add_get("/api/history.csv", handle_export_csv)
     app.router.add_post("/api/scan", handle_http_scan)
+    app.router.add_post("/api/phone/disconnect", handle_disconnect_phone)
+    app.router.add_post("/api/agent/disconnect", handle_disconnect_agent)
     app.router.add_get("/ws", handle_ws)
 
     app.router.add_static("/static", STATIC_DIR, show_index=False)
